@@ -1,0 +1,15 @@
+# dados e artefatos (recalculáveis ou grandes demais para o git)
+data/
+artifacts/
+mlruns/
+mlartifacts/
+
+# python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# segredos (login da corretora etc.)
+.env

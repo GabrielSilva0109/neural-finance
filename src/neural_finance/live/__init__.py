@@ -1,1 +1,1 @@
-"""Operação: loop de sinal e ordem, adaptador da corretora (MT5)."""
+"""Operação: loop de sinais ao vivo (ordens só se a automação for aprovada na fase 4)."""

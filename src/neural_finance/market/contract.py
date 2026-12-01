@@ -45,9 +45,7 @@ def parse_contract_code(code: str) -> tuple[str, int, int]:
     return root, 2000 + int(yy), _CODE_MONTHS[letter]
 
 
-def expiration_date(
-    year: int, month: int, extra_closures: frozenset[date] = NO_CLOSURES
-) -> date:
+def expiration_date(year: int, month: int, extra_closures: frozenset[date] = NO_CLOSURES) -> date:
     """Quarta-feira mais próxima do dia 15; se não houver pregão nela, o pregão seguinte."""
     if month not in MONTH_CODES:
         raise ValueError(f"vencimento só em meses pares (pedido: {month})")

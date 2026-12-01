@@ -2,13 +2,14 @@
 
 Rede neural para day trade do mini-índice (WIN) na B3. Este documento registra as decisões do projeto. Quando uma decisão mudar, atualize aqui.
 
-## Decisões (29/11/2026)
+## Decisões (29/11/2026, revistas em 30/11/2026)
 
 | Tema | Decisão |
 |---|---|
 | Ativo | WIN (mini-índice), em série contínua com rolagem de contrato |
-| Dados e execução | MetaTrader 5 pela corretora, com o pacote Python `MetaTrader5` (só roda no Windows) |
-| Operação | Robô automático. Passa por paper trading em conta demo antes de operar dinheiro real |
+| Dados em tempo real | Rico Trader (Profit, da Nelogica) aberto na máquina, lido pelo Python via RTD (COM, pacote `comtypes`). A Rico não oferece MetaTrader 5 |
+| Histórico | Formado gravando tudo o que chega pelo RTD, desde o primeiro dia. Complemento opcional: o arquivo diário de negócios da B3, baixado à mão (a B3 proíbe coleta automatizada) |
+| Ordens | O sistema dá o sinal e você executa no Rico Trader. Enviar ordem exige corretora; automatizar só se decide na fase 4 |
 | Horizonte | Intraday de minutos: barras de 1 min, posições de ~5 a 60 min, zerado no fim do dia |
 | Stack | Python 3.11, uv, Polars, DuckDB, Parquet, LightGBM, PyTorch (CUDA 12.8), pydantic, MLflow local, pytest, ruff |
 | Máquina | RTX 4070 12 GB, Ryzen 7 5700X3D, 32 GB RAM. Sobra para os modelos que fazem sentido aqui |
@@ -26,13 +27,15 @@ Rede neural para day trade do mini-índice (WIN) na B3. Este documento registra 
 ## Fluxo
 
 ```
-ticks (MT5) → Parquet bruto por dia → barras de 1 min → features → rótulos (triple barrier)
-  → treino walk-forward → backtest com custos → paper trading → conta real
+cotações ao vivo (Rico Trader via RTD) → Parquet bruto por dia → barras de 1 min → features
+  → rótulos (triple barrier) → treino walk-forward → backtest com custos → sinais ao vivo → conta real
 ```
 
-Os ticks brutos são a única coisa que não se recupera. Todo o resto é recalculado a partir deles.
+As leituras brutas do RTD são a única coisa que não se recupera. Todo o resto é recalculado a partir delas.
 
-Backtest, paper e conta real gravam cada decisão e o resultado dela no diário, que alimenta o retreino e o meta-modelo (ver [Ciclo de aprendizado](#ciclo-de-aprendizado)).
+O RTD entrega o estado da cotação (último preço, melhor compra e venda, contadores do dia), não cada negócio. Os negócios entre duas leituras são reconstruídos pela diferença dos contadores (`NEG`, `QTT`), e o lado agressor é estimado comparando o preço com a melhor oferta. Como o treino usa essas mesmas gravações, o modelo aprende com o mesmo tipo de dado que vê ao vivo (regra 2).
+
+Backtest, sinais ao vivo e conta real gravam cada decisão e o resultado dela no diário, que alimenta o retreino e o meta-modelo (ver [Ciclo de aprendizado](#ciclo-de-aprendizado)).
 
 ## Estrutura
 
@@ -40,14 +43,14 @@ Backtest, paper e conta real gravam cada decisão e o resultado dela no diário,
 neural-finance/
 ├── configs/              # data, features, model, backtest, risk (.yaml)
 ├── data/                 # fora do git
-│   ├── raw/ticks/WIN/    # date=AAAA-MM-DD/*.parquet
+│   ├── raw/rtd/WIN/      # date=AAAA-MM-DD/part-*.parquet (leituras cruas do RTD)
 │   ├── bars/
 │   ├── datasets/         # features + rótulos prontos para treino
 │   └── journal.duckdb    # diário de decisões
 ├── docs/
 ├── src/neural_finance/
 │   ├── market/           # calendário B3, especificação do WIN, vencimento e rolagem
-│   ├── ingest/           # adaptador MT5 + coletor diário
+│   ├── ingest/           # cliente RTD do Rico Trader + gravador
 │   ├── bars/
 │   ├── features/
 │   ├── labels/           # triple barrier
@@ -56,8 +59,8 @@ neural-finance/
 │   ├── backtest/         # simulador com custos
 │   ├── risk/
 │   ├── journal/          # diário: versões de modelo, decisões, ordens, resultados
-│   └── live/             # loop de sinal/ordem + adaptador da corretora
-├── scripts/              # collect_ticks, build_dataset, train, backtest, run_live
+│   └── live/             # loop de sinais ao vivo (ordens só se automatizar na fase 4)
+├── scripts/              # rtd_probe, rtd_record, build_dataset, train, backtest, run_live
 ├── notebooks/            # só exploração, nunca código de produção
 └── tests/
 ```
@@ -80,13 +83,13 @@ O sistema melhora com o histórico das próprias decisões, mas sem decorar ruí
 
 ### Diário de decisões
 
-Fica em `journal/`, gravando em `data/journal.duckdb`. Backtest, paper e conta real usam o mesmo formato (coluna `modo`), para dar para comparar os três.
+Fica em `journal/`, gravando em `data/journal.duckdb`. Backtest, sinais ao vivo e conta real usam o mesmo formato (coluna `modo`), para dar para comparar os três.
 
 | Tabela | O que guarda |
 |---|---|
 | `model_versions` | Versão, janela de dados do treino, hiperparâmetros, lista de features, commit do git, métricas de validação |
 | `decisions` | Instante, contrato, versão do modelo, vetor de features usado, probabilidades, sinal, limiar, veredito do risco (aprovado ou vetado, e o motivo), modo |
-| `orders` | Ordem enviada, preço pedido, preço executado, slippage em ticks |
+| `orders` | Execução (simulada, ou a que você fez na Rico), preço de referência, preço executado, slippage em ticks |
 | `outcomes` | Como terminou (alvo, stop, tempo, zeragem), resultado em pontos e em R$ líquido de custos, rótulo verdadeiro |
 
 - Todo sinal é registrado, inclusive os não executados (abaixo do limiar ou vetados pelo risco). Com 1 contrato o robô não move o preço, então o resultado de cada sinal é conhecido mesmo sem ter operado. Sem isso, o histórico mostraria só o que o robô fez, nunca o que ele deixou de ganhar ou de perder.
@@ -107,18 +110,20 @@ Fica em `journal/`, gravando em `data/journal.duckdb`. Backtest, paper e conta r
 
 | Fase | Entrega | Termina quando |
 |---|---|---|
-| 0. Coleta | Coletor diário de ticks do MT5 + histórico disponível | O coletor roda todo pregão e acusa dias faltantes |
+| 0. Coleta | Gravador do RTD rodando todo pregão | Grava todo pregão sem buraco e acusa dias ou trechos faltantes |
 | 1. Baseline | Barras, features, rótulos, walk-forward, backtest com custos, diário de decisões | Sabemos se existe vantagem líquida: resultado positivo na maioria das janelas do walk-forward, sem depender de poucos dias |
 | 2. Rede | Modelos em PyTorch e meta-modelo, no mesmo walk-forward | A rede ganha do baseline depois dos custos, ou fica registrado que não ganha |
-| 3. Paper trading | Robô em conta demo com o mesmo código do backtest, relatório semanal e retreino campeão × desafiante | 4 semanas ou mais, resultado dentro da faixa do backtest e sem falha operacional |
-| 4. Conta real | 1 contrato, com limites de risco definidos | — |
+| 3. Sinais ao vivo | O sistema dá sinais em tempo real e registra a execução simulada, com relatório semanal e retreino campeão × desafiante | 4 semanas ou mais, resultado dentro da faixa do backtest e sem falha operacional |
+| 4. Conta real | Você executa os sinais na Rico com 1 contrato e limites de risco definidos. Aqui se decide se vale automatizar as ordens | — |
 
 ## Em aberto
 
-- Corretora e conta MT5. O terminal ainda não está instalado nesta máquina.
-- Quanto histórico de ticks a corretora libera: medir na fase 0.
-- Horário do pregão do WIN e horário de zeragem da corretora: confirmar e colocar em config.
-- Custos reais (emolumentos da B3 por faixa de volume e corretagem): pegar com a corretora.
+- Formato do ativo no RTD (sufixo `_F_0`) e dos valores (separador decimal, data e hora): confirmar com `scripts/rtd_probe.py` com o Rico Trader aberto.
+- Frequência de atualização do RTD: medir na fase 0. Ela define quanto dos negócios entre leituras precisa ser reconstruído.
+- A gravação depende do Rico Trader aberto e do PC ligado durante o pregão. Queda de internet ou do programa abre buraco nos dados, e o gravador precisa acusar.
+- O Rico Trader é grátis só para quem opera pelo menos 1 minicontrato (ou R$ 100 de corretagem) no mês; senão custa R$ 89,90 por mês.
+- Horário do pregão do WIN e horário de zeragem da Rico: confirmar e colocar em config.
+- Custos reais (emolumentos da B3 por faixa de volume e corretagem da Rico): confirmar com a Rico.
 - Rolagem: quantos pregões antes do vencimento trocar de contrato. Decidir pelo volume quando houver dados.
 - Limites de risco da fase 4 (perda diária máxima, número de operações por dia).
 - Promoção de modelo novo: começa com aprovação manual. Decidir se, e quando, passa a ser automática.

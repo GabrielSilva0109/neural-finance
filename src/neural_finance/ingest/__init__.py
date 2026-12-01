@@ -1,1 +1,1 @@
-"""Coleta: adaptadores de fonte (MT5) e coletor diário de ticks para Parquet."""
+"""Coleta: cliente RTD do Rico Trader e gravador das leituras ao vivo em Parquet."""

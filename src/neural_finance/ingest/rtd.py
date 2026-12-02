@@ -24,6 +24,8 @@ PROGID = "RTDTrading.RtdServer"
 PROCESS_NAME = "profitchart.exe"
 DEFAULT_EXE = Path(os.environ.get("APPDATA", "")) / "Nelogica" / "RicoTrader" / PROCESS_NAME
 HEARTBEAT_SECONDS = 15.0
+# Se o servidor não avisar por UpdateNotify, lê assim mesmo a cada tanto (rede de segurança).
+FORCED_REFRESH_SECONDS = 1.0
 
 # Campos do manual do ProfitChart (servidor DDE) e da grade de cotações.
 FIELDS: dict[str, str] = {
@@ -66,6 +68,18 @@ def pairs_from_refresh(count: int, data: Any) -> list[tuple[int, Any]]:
     return [(int(i), v) for i, v in zip(ids, values, strict=True)]
 
 
+def should_refresh(pending: bool, seconds_since_last: float) -> bool:
+    return pending or seconds_since_last >= FORCED_REFRESH_SECONDS
+
+
+def is_rtd_error(value: Any) -> bool:
+    """Valores que o servidor manda no lugar de dado: '#N/A', 'Aguardando...', vazio."""
+    if value is None:
+        return False
+    text = str(value).strip()
+    return text == "" or text.startswith("#") or text.lower().startswith("aguard")
+
+
 def is_rico_trader_running() -> bool:
     out = subprocess.run(
         ["tasklist", "/FI", f"IMAGENAME eq {PROCESS_NAME}", "/NH"],
@@ -86,6 +100,8 @@ class RtdClient:
         self._events: Any = None
         self._next_id = 0
         self._last_heartbeat = 0.0
+        self._last_refresh = 0.0
+        self.refreshes = 0
 
     def __enter__(self) -> RtdClient:
         self.connect()
@@ -123,16 +139,26 @@ class RtdClient:
             self._server.DisconnectData(topic_id)
 
     def poll(self, wait: float = 0.05) -> list[tuple[int, Any]]:
-        """Processa as mensagens do Windows por `wait` segundos e lê o que mudou."""
+        """Processa as mensagens do Windows por `wait` segundos e lê o que mudou.
+
+        Só pede os dados ao servidor quando ele avisou que há novidade (UpdateNotify),
+        ou depois de FORCED_REFRESH_SECONDS sem aviso.
+        """
         import comtypes.client
 
         comtypes.client.PumpEvents(wait)
         if self._events.disconnected:
             raise ConnectionError("o Rico Trader encerrou a conexão RTD")
-        if time.monotonic() - self._last_heartbeat > HEARTBEAT_SECONDS:
+        now = time.monotonic()
+        if now - self._last_heartbeat > HEARTBEAT_SECONDS:
             if self._server.Heartbeat() <= 0:
                 raise ConnectionError("o servidor RTD parou de responder")
-            self._last_heartbeat = time.monotonic()
+            self._last_heartbeat = now
+        if not should_refresh(self._events.pending, now - self._last_refresh):
+            return []
+        self._events.pending = False
+        self._last_refresh = now
+        self.refreshes += 1
         count, data = self._server.RefreshData(0)
         return pairs_from_refresh(count, data)
 

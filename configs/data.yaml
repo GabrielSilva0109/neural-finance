@@ -1,0 +1,13 @@
+# Coleta de dados ao vivo (fase 0). Horários em Brasília.
+data_root: data/raw
+series: WIN
+rtd_exchange: F            # sufixo do ativo no RTD: F futuros, B Bovespa (confirmar com rtd_probe)
+session:
+  start: "09:00"           # confirmar o horário do WIN na B3
+  end: "18:25"
+recording:
+  flush_seconds: 30
+  status_seconds: 60
+  reconnect_seconds: 10    # espera entre tentativas quando o Rico Trader cai
+gaps:
+  max_silence_seconds: 30  # silêncio maior que isso, dentro do pregão, conta como buraco

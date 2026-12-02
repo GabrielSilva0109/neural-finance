@@ -20,4 +20,7 @@ Com o Rico Trader aberto e logado:
 ```
 uv run python scripts/rtd_probe.py      # testa a conexão e mostra o que o RTD devolve
 uv run python scripts/rtd_record.py     # grava o contrato atual do WIN em data/raw/rtd/ (Ctrl+C para parar)
+uv run python scripts/rtd_gaps.py       # buracos, erros e quedas de conexão do dia
 ```
+
+Horário do pregão, pasta dos dados e tempos de reconexão ficam em [configs/data.yaml](configs/data.yaml).

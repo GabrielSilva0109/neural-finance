@@ -22,3 +22,28 @@ def test_pairs_from_refresh_empty():
 
 def test_fields_cover_what_the_bars_need():
     assert {"ULT", "NEG", "QTT", "OCP", "OVD", "HOR"} <= FIELDS.keys()
+
+
+def test_should_refresh_only_on_notice_or_timeout():
+    from neural_finance.ingest.rtd import FORCED_REFRESH_SECONDS, should_refresh
+
+    assert should_refresh(True, 0.0)
+    assert not should_refresh(False, 0.1)
+    assert should_refresh(False, FORCED_REFRESH_SECONDS)
+
+
+def test_is_rtd_error():
+    from neural_finance.ingest.rtd import is_rtd_error
+
+    for bad in ["#N/A", "#VALOR!", "Aguardando dados", "", "  "]:
+        assert is_rtd_error(bad), bad
+    for ok in ["151.250", "151,250", 0, "10:00:01", None]:
+        assert not is_rtd_error(ok), ok
+
+
+def test_data_config_loads():
+    from neural_finance.config import load_data_config
+
+    cfg = load_data_config()
+    assert cfg.session.start < cfg.session.end
+    assert cfg.root.is_absolute()

@@ -7,14 +7,18 @@ Os valores ficam como texto, exatamente como o servidor mandou: a interpretaçã
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import polars as pl
+
+from neural_finance.ingest.rtd import is_rtd_error
 
 B3_TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -42,6 +46,7 @@ class SnapshotRecorder:
             "recv_ts": pl.Datetime("us", "UTC"),
             "symbol": pl.Utf8,
             "changed": pl.Utf8,
+            "invalid": pl.Utf8,
             **dict.fromkeys(self.fields, pl.Utf8),
         }
 
@@ -60,6 +65,7 @@ class SnapshotRecorder:
                 "recv_ts": recv_ts,
                 "symbol": self.symbol,
                 "changed": ",".join(sorted(changes)),
+                "invalid": ",".join(f for f, v in self._state.items() if is_rtd_error(v)),
                 **self._state,
             }
         )
@@ -83,3 +89,55 @@ class SnapshotRecorder:
             self.rows_written += len(rows)
         self._rows.clear()
         return written
+
+
+def day_folder(root: Path, series: str, day: date) -> Path:
+    return root / "rtd" / series / f"date={day.isoformat()}"
+
+
+class EventLog:
+    """Eventos da gravação (início, queda, reconexão, fim) em date=.../events.jsonl."""
+
+    def __init__(self, root: Path, series: str) -> None:
+        self.root = root
+        self.series = series
+
+    def write(self, kind: str, ts: datetime, detail: str = "") -> None:
+        if ts.tzinfo is None:
+            raise ValueError("ts precisa ter fuso horário")
+        folder = day_folder(self.root, self.series, ts.astimezone(B3_TZ).date())
+        folder.mkdir(parents=True, exist_ok=True)
+        line = {"ts": ts.astimezone(B3_TZ).isoformat(), "kind": kind, "detail": detail}
+        with (folder / "events.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+
+@dataclass(frozen=True)
+class Gap:
+    start: datetime
+    end: datetime
+
+    @property
+    def seconds(self) -> float:
+        return (self.end - self.start).total_seconds()
+
+
+def find_gaps(
+    timestamps: Sequence[datetime],
+    session_start: time,
+    session_end: time,
+    max_silence: timedelta = timedelta(seconds=30),
+) -> list[Gap]:
+    """Trechos do pregão sem nenhuma leitura por mais que `max_silence`.
+
+    Considera também o começo (do início do pregão à primeira leitura) e o fim.
+    Se não houver leitura nenhuma, não dá para saber o dia: devolve [].
+    """
+    if not timestamps:
+        return []
+    local = sorted(t.astimezone(B3_TZ) for t in timestamps)
+    day = local[0].date()
+    open_ = datetime.combine(day, session_start, B3_TZ)
+    close = datetime.combine(day, session_end, B3_TZ)
+    points = [open_, *(t for t in local if open_ <= t <= close), close]
+    return [Gap(a, b) for a, b in zip(points, points[1:], strict=False) if b - a > max_silence]

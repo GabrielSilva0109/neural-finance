@@ -101,6 +101,33 @@ Fica em `journal/`, gravando em `data/journal.duckdb`. Backtest, sinais ao vivo 
 2. **Meta-modelo (meta-labeling).** Um segundo modelo aprende quando o primeiro erra. Ele recebe o sinal e o contexto (horário, volatilidade, acertos recentes do modelo, proximidade de notícia) e devolve a probabilidade de o trade dar certo. Serve para filtrar sinais e definir o tamanho da posição. Começa com as previsões fora da amostra do walk-forward, que são anos de decisões passadas com resultado conhecido, sem esperar o histórico ao vivo.
 3. **Análise de erro e vigilância.** Relatório semanal: onde o modelo perde (horário, regime, notícia), calibração das probabilidades e slippage real contra o do backtest. O robô desliga sozinho se a perda ao vivo passar do que o backtest considera plausível.
 
+### Memória de lições (decidido em 02/12/2026)
+
+É a camada que transforma o diário em conhecimento acumulado. Ela tem três ritmos:
+
+1. **Diário (durante o pregão).** Cada decisão é gravada com:
+   - o contexto de mercado: horário, volatilidade, tendência, volume e distância da abertura;
+   - a agenda econômica do dia (Copom, payroll, IPCA e outros), vinda de um calendário econômico em `configs/`;
+   - a sua execução: se você seguiu o sinal, com que atraso e a que preço na Rico.
+2. **Revisão diária (fim do pregão).** Uma rotina:
+   - cruza o resultado de cada sinal com o contexto;
+   - procura padrões de erro e de acerto que se repetem;
+   - escreve a nota do dia, um resumo em texto do que deu certo e do que deu errado.
+
+   Um padrão só vira **lição candidata** se reunir três condições: muitos casos (mínimo a definir, por exemplo 30), um teste estatístico com correção para muitas comparações, e repetição em semanas diferentes. Cada lição guarda a regra, a evidência (casos e resultado), a data de criação e a data de validade.
+3. **Aprovação e uso.**
+   - Lições candidatas não valem até você aprovar.
+   - Uma lição aprovada vira filtro ou ajuste de confiança no meta-modelo. Ela nunca aumenta a posição além do limite do risco.
+   - Lições vencidas, ou que pararam de se confirmar, voltam para revisão.
+   - A rede principal só muda no retreino semanal (campeão × desafiante).
+
+Tabelas novas em `journal.duckdb`: `lessons` (regra, evidência, status: candidata, ativa, recusada ou vencida, e as datas), `daily_notes` e `econ_calendar`. Cada decisão registra quais lições estavam ativas, para medir se cada lição ajudou ou atrapalhou.
+
+**Visualização:** uma página web local, que mostra:
+- a evolução do resultado e da calibração;
+- a lista de lições, com botões de aprovar e recusar;
+- a nota de cada dia.
+
 ### O que fica de fora
 
 - **Aprendizado online** (pesos ajustados a cada trade) e **reinforcement learning puro**: poucas amostras e muito ruído. O modelo passa a perseguir a semana anterior e deixa de ser possível dizer qual versão tomou qual decisão. O retreino periódico com portão dá o mesmo ganho, com controle.

@@ -19,6 +19,7 @@ strategies:
 # Só para as ordens consolidadas: quanto do capital vai para cada estratégia.
 allocation: {funding_8h: 0.3333, funding_24h: 0.3333, momentum_30d_8h: 0.3334}
 capital_usdt: 1000            # só para calcular quantidades; mude com --capital
+net_min_share: 0.25           # ativo em que as estratégias se anulam (líquido < 25% da soma) não é operado
 
 # Coleta ao vivo (API pública, sem chave)
 prefilter_top: 80             # os 80 de maior volume em 24 h, mais o que estiver em carteira

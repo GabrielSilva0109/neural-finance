@@ -19,6 +19,7 @@ from neural_finance.journal.store import Decision, Holding, Journal
 from neural_finance.live.carteira import (
     Prepared,
     SignalsConfig,
+    net_weights,
     next_run,
     run_strategy,
     slot_at,
@@ -200,6 +201,20 @@ def test_first_paper_turnover_starts_flat(tmp_path):
         ).fetchone()[0]
     assert turnover == pytest.approx(sum(abs(h.weight) for h in run.holdings))
     assert run.previous == []
+
+
+def test_net_weights_drop_cancelling_symbols():
+    def h(symbol, weight):
+        return Holding(symbol, None, None, weight, weight, 1.0)
+
+    funding = [h("AUSDT", -0.1), h("BUSDT", 0.1), h("CUSDT", -0.1), h("DUSDT", -0.1)]
+    momentum = [h("AUSDT", 0.1), h("BUSDT", 0.1), h("CUSDT", 0.07), h("DUSDT", 0.03)]
+    net, cancelled = net_weights([(0.5, funding), (0.5, momentum)], 0.25)
+    assert cancelled == {"AUSDT", "CUSDT"}  # líquido 0% e 18% do bruto
+    assert net["AUSDT"] == 0
+    assert net["CUSDT"] == 0
+    assert net["BUSDT"] == pytest.approx(0.1)  # as duas compram: soma
+    assert net["DUSDT"] == pytest.approx(-0.035)  # 54% do bruto: fica
 
 
 def test_slot_times():

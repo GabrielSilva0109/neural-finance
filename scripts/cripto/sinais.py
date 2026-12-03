@@ -26,6 +26,7 @@ from neural_finance.live.carteira import (
     Run,
     SignalsConfig,
     load_signals_config,
+    net_weights,
     next_run,
     run_strategy,
     slot_at,
@@ -121,26 +122,27 @@ def show_run(r: Run, cfg: SignalsConfig, now: datetime) -> None:
         print(f"   ! {w}")
 
 
-def combined_weights(runs: list[Run], alloc: dict[str, float]) -> tuple[dict, dict]:
-    """(alvo, antes) por ativo, somando as estratégias com o peso de cada uma."""
+def combined_weights(
+    runs: list[Run], alloc: dict[str, float], min_share: float
+) -> tuple[dict[str, float], dict[str, float], set[str]]:
+    """(alvo, antes, anulados) por ativo, somando as estratégias com o peso de cada uma."""
     current = max(r.ts for r in runs)  # rebalanceamento desta execução
-    target: dict[str, float] = {}
-    before: dict[str, float] = {}
+    books_now, books_before = [], []
     for r in runs:
         a = alloc.get(r.strategy, 0.0)
         # estratégia que não rebalanceia agora (ex.: a de 24 h às 09 UTC) só mantém
         prev: list[Holding] = r.previous if r.ts == current else r.holdings
-        for x in r.holdings:
-            target[x.symbol] = target.get(x.symbol, 0.0) + a * x.weight
-        for x in prev:
-            before[x.symbol] = before.get(x.symbol, 0.0) + a * x.weight
-    return target, before
+        books_now.append((a, r.holdings))
+        books_before.append((a, prev))
+    target, cancelled = net_weights(books_now, min_share)
+    before, _ = net_weights(books_before, min_share)  # o que se anulava antes não foi operado
+    return target, before, cancelled
 
 
 def consolidated(
     runs: list[Run], cfg: SignalsConfig, capital: float, market: Market, price: dict[str, float]
 ) -> None:
-    target, before = combined_weights(runs, cfg.allocation)
+    target, before, cancelled = combined_weights(runs, cfg.allocation, cfg.net_min_share)
     symbols = sorted(set(target) | set(before), key=lambda s: -abs(target.get(s, 0.0)))
     split = " · ".join(f"{k} {v * 100:.0f}%" for k, v in cfg.allocation.items())
     print(f"\n== Ordens consolidadas · capital {capital:,.0f} USDT · {split}")
@@ -164,6 +166,8 @@ def consolidated(
         move = "mantém" if np.isclose(change, 0, atol=1e-9) else f"{change:>+12.2f}"
         print(f"   {s:<16} {notional:>+11.2f}   {str(signed):>15}   {move:>14}  {px:>10.6g}"
               + ("  < mínimo" if below else ""))  # fmt: skip
+    if cancelled:
+        print(f"   Não operar, as estratégias se anulam: {', '.join(sorted(cancelled))}")
     if small:
         print(f"   ! {small} posição(ões) abaixo do valor mínimo de ordem da Binance. "
               f"Capital para todas passarem: ~{need:,.0f} USDT.")  # fmt: skip

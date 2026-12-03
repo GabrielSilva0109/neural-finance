@@ -214,6 +214,8 @@ O universo vem de `scripts/cripto/binance_universe.py`: 387 candidatos, inclusiv
 
 O ao vivo é o backtest continuado a partir do diário.
 
+**Ordens consolidadas:** para executar, as 3 estratégias são somadas, com 1/3 do capital para cada uma. Às vezes uma compra o que a outra vende: o funding vende as moedas que mais subiram, porque nelas o funding é alto, e o momentum compra essas mesmas moedas. Se o líquido de um ativo for menor que 25% da soma do que cada estratégia pede, ele não é operado, porque o custo não compensa. O registro em papel não muda: cada estratégia continua medida separada.
+
 **Conferências (regra 2):**
 - O painel da API e o painel do histórico baixado são iguais em 100% dos valores (25 ativos, cerca de 2.450 horas). As features batem até 1e-16.
 - Um teste roda o ao vivo hora a hora sobre um mercado sintético e compara com o backtest contínuo. A comparação vale com e sem buraco, e decisões e resultados batem exatamente.

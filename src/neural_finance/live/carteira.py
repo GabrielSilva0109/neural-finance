@@ -72,6 +72,7 @@ class SignalsConfig(BaseModel):
     panel_days: int
     run_delay_minutes: int
     late_warning_minutes: int
+    net_min_share: float = 0.25  # ordens consolidadas: abaixo disso as estratégias se anulam
     journal: Path
     reference: dict[str, Reference]
 
@@ -105,6 +106,26 @@ def next_run(now: datetime, cfg: SignalsConfig) -> datetime:
         for s in cfg.strategies.values()
     ]
     return min(nxt) + delay
+
+
+def net_weights(
+    books: list[tuple[float, list[Holding]]], min_share: float
+) -> tuple[dict[str, float], set[str]]:
+    """Soma as estratégias (fração do capital, pesos) num peso por ativo.
+
+    Quando uma estratégia compra o que outra vende, o líquido pode sobrar pequeno perto
+    do que cada uma pede. Se o líquido for menor que `min_share` da soma dos módulos, as
+    estratégias se anulam: o ativo fica zerado (não vale o custo de operar) e volta no
+    segundo item. O registro em papel não muda: cada estratégia é medida separada.
+    """
+    net: dict[str, float] = {}
+    gross: dict[str, float] = {}
+    for share, holdings in books:
+        for x in holdings:
+            net[x.symbol] = net.get(x.symbol, 0.0) + share * x.weight
+            gross[x.symbol] = gross.get(x.symbol, 0.0) + share * abs(x.weight)
+    cancelled = {s for s, g in gross.items() if g > 0 and abs(net[s]) < min_share * g}
+    return {s: 0.0 if s in cancelled else w for s, w in net.items()}, cancelled
 
 
 @dataclass

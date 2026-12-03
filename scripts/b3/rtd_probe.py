@@ -1,8 +1,8 @@
 """Testa a conexão com o RTD do Rico Trader e mostra o que ele devolve.
 
 Abra o Rico Trader, faça login e rode:
-    uv run python scripts/rtd_probe.py              # contrato atual do WIN
-    uv run python scripts/rtd_probe.py WINZ26 20    # símbolo e segundos de escuta
+    uv run python scripts/b3/rtd_probe.py              # contrato atual do WIN
+    uv run python scripts/b3/rtd_probe.py WINZ26 20    # símbolo e segundos de escuta
 """
 
 from __future__ import annotations

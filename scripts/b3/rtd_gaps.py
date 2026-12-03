@@ -1,7 +1,7 @@
 """Mostra os buracos de gravação de um dia (padrão: hoje).
 
-uv run python scripts/rtd_gaps.py
-uv run python scripts/rtd_gaps.py --dia 2026-12-01
+uv run python scripts/b3/rtd_gaps.py
+uv run python scripts/b3/rtd_gaps.py --dia 2026-12-01
 """
 
 from __future__ import annotations

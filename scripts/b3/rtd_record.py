@@ -1,8 +1,8 @@
 """Grava ao vivo o contrato atual do WIN a partir do RTD do Rico Trader.
 
 Abra o Rico Trader, faça login e rode (Ctrl+C para parar):
-    uv run python scripts/rtd_record.py
-    uv run python scripts/rtd_record.py --simbolo WINZ26 --ate 18:30
+    uv run python scripts/b3/rtd_record.py
+    uv run python scripts/b3/rtd_record.py --simbolo WINZ26 --ate 18:30
 
 Se o Rico Trader fechar ou a conexão cair, salva o que tem, registra a queda em
 events.jsonl e tenta de novo a cada `recording.reconnect_seconds` (configs/b3/data.yaml).

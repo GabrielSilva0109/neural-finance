@@ -14,7 +14,7 @@ from neural_finance.venues.binance.history import (
     verify_checksum,
 )
 from neural_finance.venues.binance.recorder import StreamRecorder, find_gaps
-from neural_finance.venues.binance.stream import combined_url, parse_message
+from neural_finance.venues.binance.stream import combined_url, connection_urls, parse_message
 from neural_finance.venues.binance.symbols import parse_exchange_info
 
 # Recorte real do exchangeInfo (BTCUSDT, 03/12/2026).
@@ -64,6 +64,12 @@ def test_min_notional():
 def test_combined_url():
     url = combined_url("wss://x", ["BTCUSDT"], ["aggTrade", "markPrice@1s"])
     assert url == "wss://x/stream?streams=btcusdt@aggTrade/btcusdt@markPrice@1s"
+
+
+def test_trades_and_book_use_separate_endpoints():
+    urls = connection_urls("wss://x", ["BTCUSDT"])
+    assert urls["market"] == "wss://x/market/stream?streams=btcusdt@aggTrade/btcusdt@markPrice@1s"
+    assert urls["public"] == "wss://x/public/stream?streams=btcusdt@bookTicker"
 
 
 def test_parse_messages_keep_prices_as_text():

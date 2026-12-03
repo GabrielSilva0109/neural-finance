@@ -10,7 +10,12 @@ import json
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
-STREAMS = ("aggTrade", "bookTicker", "markPrice@1s")
+# A Binance separa os streams por endereço (conferido em 03/12/2026): negócios e mark price
+# em /market, melhor oferta em /public. No endereço errado a conexão abre e nada chega.
+ENDPOINTS: dict[str, tuple[str, ...]] = {
+    "market": ("aggTrade", "markPrice@1s"),
+    "public": ("bookTicker",),
+}
 
 
 def stream_kind(stream: str) -> str:
@@ -18,9 +23,17 @@ def stream_kind(stream: str) -> str:
     return stream.split("@")[1]
 
 
-def combined_url(ws_url: str, symbols: Sequence[str], streams: Sequence[str] = STREAMS) -> str:
+def combined_url(ws_url: str, symbols: Sequence[str], streams: Sequence[str]) -> str:
     names = "/".join(f"{s.lower()}@{k}" for s in symbols for k in streams)
     return f"{ws_url}/stream?streams={names}"
+
+
+def connection_urls(ws_url: str, symbols: Sequence[str]) -> dict[str, str]:
+    """Uma URL por endereço: {'market': 'wss://.../market/stream?...', 'public': ...}."""
+    return {
+        name: combined_url(f"{ws_url}/{name}", symbols, streams)
+        for name, streams in ENDPOINTS.items()
+    }
 
 
 def parse_message(raw: str | bytes) -> tuple[str, dict[str, Any]]:

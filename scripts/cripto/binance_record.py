@@ -17,45 +17,51 @@ from datetime import UTC, datetime
 
 from neural_finance.venues.binance.config import load_crypto_config
 from neural_finance.venues.binance.recorder import StreamRecorder, write_event
-from neural_finance.venues.binance.stream import combined_url, messages, parse_message
+from neural_finance.venues.binance.stream import connection_urls, messages, parse_message
 
 
 def now() -> datetime:
     return datetime.now(UTC)
 
 
-async def record(url: str, recorder: StreamRecorder, cfg) -> None:
-    last_flush = last_status = time.monotonic()
-    write_event(cfg.root, "connected", now())
-    async for raw in messages(url):
-        kind, row = parse_message(raw)
-        recorder.add(kind, row, int(time.time() * 1000))
-        t = time.monotonic()
-        if t - last_flush >= cfg.recording.flush_seconds:
-            recorder.flush()
-            last_flush = t
-        if t - last_status >= cfg.recording.status_seconds:
+async def connection(name: str, url: str, recorder: StreamRecorder, cfg) -> None:
+    """Uma conexão (market ou public), reconectando para sempre."""
+    while True:
+        try:
+            write_event(cfg.root, "connected", now(), name)
+            async for raw in messages(url):
+                recorder.add(*parse_message(raw), int(time.time() * 1000))
+            raise ConnectionError("a Binance fechou a conexão")
+        except Exception as exc:  # noqa: BLE001 (qualquer falha da conexão: reconecta)
+            write_event(cfg.root, "disconnected", now(), f"{name}: {exc!r}")
+            print(f"{datetime.now():%H:%M:%S}  {name}: conexão perdida ({exc!r}). Reconectando...")
+            await asyncio.sleep(cfg.recording.reconnect_seconds)
+
+
+async def housekeeping(recorder: StreamRecorder, cfg) -> None:
+    last_status = time.monotonic()
+    while True:
+        await asyncio.sleep(cfg.recording.flush_seconds)
+        recorder.flush()
+        if time.monotonic() - last_status >= cfg.recording.status_seconds:
             counts = "  ".join(f"{k} {v}" for k, v in sorted(recorder.received.items()))
             print(f"{datetime.now():%H:%M:%S}  {counts}  gravadas {recorder.rows_written}")
-            last_status = t
-    raise ConnectionError("a Binance fechou a conexão")
+            last_status = time.monotonic()
 
 
 async def main_async(symbols: list[str]) -> None:
     cfg = load_crypto_config()
-    url = combined_url(cfg.ws_url, symbols)
     recorder = StreamRecorder(cfg.root)
     write_event(cfg.root, "start", now(), ",".join(symbols))
     print(f"Gravando {', '.join(symbols)} em {cfg.root}. Ctrl+C para parar.")
     try:
-        while True:
-            try:
-                await record(url, recorder, cfg)
-            except Exception as exc:  # noqa: BLE001 (qualquer falha da conexão: reconecta)
-                recorder.flush()
-                write_event(cfg.root, "disconnected", now(), repr(exc))
-                print(f"{datetime.now():%H:%M:%S}  conexão perdida ({exc!r}). Reconectando...")
-                await asyncio.sleep(cfg.recording.reconnect_seconds)
+        await asyncio.gather(
+            housekeeping(recorder, cfg),
+            *(
+                connection(name, url, recorder, cfg)
+                for name, url in connection_urls(cfg.ws_url, symbols).items()
+            ),
+        )
     finally:
         recorder.flush()
         write_event(cfg.root, "stop", now(), f"linhas={recorder.rows_written}")

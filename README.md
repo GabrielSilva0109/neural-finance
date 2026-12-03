@@ -13,14 +13,36 @@ uv run pytest
 uv run ruff check .
 ```
 
-## Dados ao vivo
+## Iniciar
 
-Com o Rico Trader aberto e logado:
+O sistema tem dois mercados separados. Escolha um ao iniciar:
 
 ```
-uv run python scripts/rtd_probe.py      # testa a conexão e mostra o que o RTD devolve
-uv run python scripts/rtd_record.py     # grava o contrato atual do WIN em data/raw/rtd/ (Ctrl+C para parar)
-uv run python scripts/rtd_gaps.py       # buracos, erros e quedas de conexão do dia
+uv run python scripts/iniciar.py                 # pergunta o mercado e a ação
+uv run python scripts/iniciar.py cripto gravar
+uv run python scripts/iniciar.py b3 buracos --dia 2026-12-01
 ```
 
-Horário do pregão, pasta dos dados e tempos de reconexão ficam em [configs/data.yaml](configs/data.yaml).
+### Cripto (futuros perpétuos da Binance)
+
+Dados públicos: não precisa de conta nem de chave de API.
+
+| Ação | O que faz |
+|---|---|
+| `historico` | Baixa o histórico oficial de data.binance.vision para `data/raw/binance/um/`. Retoma de onde parou |
+| `gravar` | Grava ao vivo negócios, melhor oferta e mark price/funding. Reconecta sozinho |
+| `buracos` | Trechos sem dados e quedas de conexão de um dia (UTC) |
+
+Pares, datas e endereços: [configs/cripto/data.yaml](configs/cripto/data.yaml).
+
+### B3 (WIN pelo Rico Trader)
+
+Precisa do Rico Trader aberto e logado.
+
+| Ação | O que faz |
+|---|---|
+| `testar` | Testa a conexão RTD e mostra o que ela devolve |
+| `gravar` | Grava o contrato atual do WIN em `data/raw/rtd/` |
+| `buracos` | Buracos, erros e quedas de conexão do dia |
+
+Horário do pregão e tempos de gravação: [configs/b3/data.yaml](configs/b3/data.yaml).

@@ -111,3 +111,58 @@ def test_portfolio_turnover_costs_and_funding_sign():
     assert second["turnover"] == pytest.approx(2.0)  # inverte as duas pontas
     s = summarize(out, periods_per_year=365 * 3)
     assert s["turnover"] == pytest.approx(1.5)
+
+
+def test_buffer_keeps_positions_inside_the_exit_zone():
+    from neural_finance.backtest.portfolio import buffered_weights
+
+    mask = np.ones(8, dtype=bool)
+    prev = np.zeros(8)
+    prev[[2]], prev[[5]] = 0.5, -0.5  # comprado no 2, vendido no 5
+    score = np.array([8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0])  # 2 é o 3º; 5 é o 3º pior
+    w = buffered_weights(score, mask, prev, k=1, k_exit=3)
+    assert w.tolist() == [0, 0, 0.5, 0, 0, -0.5, 0, 0]  # ficam: ainda na faixa
+    w = buffered_weights(score, mask, prev, k=1, k_exit=2)
+    assert w.tolist() == [0.5, 0, 0, 0, 0, 0, 0, -0.5]  # saem: fora da faixa, entram os melhores
+    np.testing.assert_array_equal(
+        buffered_weights(score, mask, prev, k=2, k_exit=2), target_weights(score, mask, k=2)
+    )
+
+
+def test_buffer_reduces_turnover():
+    rng = np.random.default_rng(0)
+    n_t, n_s = 300, 30
+    times = np.arange(n_t).astype("timedelta64[h]") * 8 + np.datetime64("2024-01-01T01", "h")
+    score = np.cumsum(rng.normal(0, 1, (n_t, n_s)), axis=0)  # notas que mudam devagar
+    mask = np.ones_like(score, dtype=bool)
+    ret = rng.normal(0, 0.01, (n_t, n_s))
+    fund = np.zeros_like(ret)
+    args = (times.astype("datetime64[ms]"), score, mask, ret, fund, 5, 0.001)
+    plain = run_portfolio(*args)["turnover"].mean()
+    buffered = run_portfolio(*args, k_exit=10)["turnover"].mean()
+    assert buffered < 0.7 * plain
+
+
+def test_vol_target_scales_exposure_using_past_only():
+    n_t, n_s = 200, 10
+    times = np.arange(n_t).astype("timedelta64[h]") * 8 + np.datetime64("2024-01-01T01", "h")
+    score = np.tile(np.arange(n_s, dtype=float), (n_t, 1))
+    mask = np.ones_like(score, dtype=bool)
+    rng = np.random.default_rng(1)
+    ret = rng.normal(0, 0.05, (n_t, n_s))  # carteira muito volátil
+    fund = np.zeros_like(ret)
+    out = run_portfolio(
+        times.astype("datetime64[ms]"), score, mask, ret, fund, 2, 0.0,
+        target_vol=0.2, periods_per_year=365 * 3, vol_window=60, prior_vol=0.6,
+    )  # fmt: skip
+    exp = out["exposure"].to_numpy()
+    assert exp[0] == pytest.approx(0.2 / 0.6)  # sem histórico: usa prior_vol
+    assert (exp <= 1).all() and exp[-1] < exp[0]  # volatilidade alta: expõe menos
+    # mudar o retorno do último período não muda a exposição de nenhum período
+    ret2 = ret.copy()
+    ret2[-1] *= 10
+    out2 = run_portfolio(
+        times.astype("datetime64[ms]"), score, mask, ret2, fund, 2, 0.0,
+        target_vol=0.2, periods_per_year=365 * 3, vol_window=60, prior_vol=0.6,
+    )  # fmt: skip
+    np.testing.assert_array_equal(out2["exposure"].to_numpy(), exp)

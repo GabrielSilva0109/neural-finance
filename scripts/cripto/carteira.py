@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+import warnings
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -54,6 +55,7 @@ class Criteria(BaseModel):
     min_months_positive: float = 0.55
     max_top5_share: float = 0.5
     both_halves_positive: bool = True
+    max_drawdown: float | None = None
 
 
 class Research(BaseModel):
@@ -68,7 +70,13 @@ class Research(BaseModel):
     signals: dict[str, Signal]
     combo: bool = True
     model: ModelCfg = ModelCfg()
+    run_signals: list[str] | None = None  # None: todos (fatores, combo e modelo)
+    k_exit: int | None = None  # faixa de tolerância para sair da carteira
+    target_vol: float | None = None  # volatilidade anual desejada (None: sem escala)
+    vol_window_days: int = 30
+    prior_vol: float = 0.6
     costs: list[Cost]
+    decision_cost: str | None = None  # cenário que decide a aprovação (None: todos)
     criteria: Criteria = Criteria()
     output: Path
 
@@ -123,6 +131,7 @@ def passes(s: dict, halves: tuple[float, float], c: Criteria) -> bool:
         and np.isfinite(s["top5_share"])
         and s["top5_share"] <= c.max_top5_share
         and (not c.both_halves_positive or min(halves) > 0)
+        and (c.max_drawdown is None or s["max_drawdown"] <= c.max_drawdown)
     )
 
 
@@ -165,8 +174,16 @@ def main() -> None:
         ret8, fund8 = forward_returns(panel, rows_8h, horizon)
         scores = {name: s.sign * ranks[s.feature][rows_8h] for name, s in cfg.signals.items()}
         if cfg.combo:
-            scores["combo"] = np.nanmean(np.stack(list(scores.values())), axis=0)
-        scores["modelo"] = model_scores(cfg, panel, ranks, horizon, rows_8h, mask_8h, ret8, fund8)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)  # linhas sem universo
+                scores["combo"] = np.nanmean(np.stack(list(scores.values())), axis=0)
+        wanted = cfg.run_signals or [*scores, "modelo"]
+        if "modelo" in wanted:
+            scores["modelo"] = model_scores(
+                cfg, panel, ranks, horizon, rows_8h, mask_8h, ret8, fund8
+            )
+        scores = {name: scores[name] for name in wanted}
+        per_year = 365 * 24 / horizon
 
         # rebalanceamentos deste horizonte, só no período avaliado e com saída antes do hold-out
         times = panel.hours[rows_8h]
@@ -179,16 +196,18 @@ def main() -> None:
               f"({time.monotonic() - t1:.0f} s)")  # fmt: skip
         print(
             "   sinal          custo   ret a.a.  vol a.a.  Sharpe  max DD  meses+  top5   "
-            "giro   bruto  funding  custo   2023    2024    2025    2026"
+            "giro  expos.  bruto  funding  custo   2023    2024    2025    2026"
         )
         for name, sc in scores.items():
             for cost in cfg.costs:
                 periods = run_portfolio(
                     times[sel], sc[sel], mask_8h[sel], ret8[sel], fund8[sel], cfg.k,
-                    cost.per_side,
+                    cost.per_side, k_exit=cfg.k_exit, target_vol=cfg.target_vol,
+                    periods_per_year=per_year,
+                    vol_window=int(cfg.vol_window_days * 24 / horizon), prior_vol=cfg.prior_vol,
                 )  # fmt: skip
                 periods.write_parquet(out / f"{name}_h{horizon}_{cost.name}.parquet")
-                s = summarize(periods, 365 * 24 / horizon)
+                s = summarize(periods, per_year)
                 halves = (
                     float(periods.filter(pl.col("ts") < mid)["net"].sum()),
                     float(periods.filter(pl.col("ts") >= mid)["net"].sum()),
@@ -197,7 +216,8 @@ def main() -> None:
                     pl.col("net").sum()
                 )
                 by_year = {int(r["y"]): float(r["net"]) for r in yearly.iter_rows(named=True)}
-                ok = passes(s, halves, cfg.criteria)
+                decides = cfg.decision_cost is None or cost.name == cfg.decision_cost
+                ok = decides and passes(s, halves, cfg.criteria)
                 results.append({"signal": name, "horizon_h": horizon, "cost": cost.name, **s,
                                 "halves": halves, "by_year": by_year, "passes": ok})  # fmt: skip
                 top5 = f"{s['top5_share']:5.0%}" if np.isfinite(s["top5_share"]) else "    —"
@@ -205,7 +225,8 @@ def main() -> None:
                 print(
                     f"   {name:13s}  {cost.name:5s}  {s['ann_return']:+8.1%}  {s['ann_vol']:8.1%}"
                     f"  {s['sharpe']:+6.2f}  {s['max_drawdown']:6.1%}  {s['months_positive']:6.0%}"
-                    f"  {top5}  {s['turnover']:5.2f}  {s['gross_ann']:+6.0%}  "
+                    f"  {top5}  {s['turnover']:5.2f}  {s['exposure']:5.2f}"
+                    f"  {s['gross_ann']:+6.0%}  "
                     f"{-s['funding_ann']:+6.0%}  {-s['cost_ann']:+6.0%}  {years}"
                     f"{'  ✓' if ok else ''}"
                 )
@@ -213,8 +234,11 @@ def main() -> None:
     c = cfg.criteria
     print(
         f"\nCritério (definido antes): Sharpe ≥ {c.min_sharpe}, ≥ {c.min_months_positive:.0%} "
-        f"dos meses positivos, ≤ {c.max_top5_share:.0%} do lucro nos 5 melhores dias e as "
-        "duas metades do período positivas."
+        f"dos meses positivos, ≤ {c.max_top5_share:.0%} do lucro nos 5 melhores dias, as "
+        "duas metades do período positivas"
+        + (f", queda máxima ≤ {c.max_drawdown:.0%}" if c.max_drawdown is not None else "")
+        + (f"; decide o custo '{cfg.decision_cost}'" if cfg.decision_cost else "")
+        + "."
     )
     approved = [r for r in results if r["passes"]]
     if not approved:

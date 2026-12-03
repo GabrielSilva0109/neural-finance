@@ -1,0 +1,235 @@
+"""Carteira comprada e vendida em vários perpétuos: existe vantagem líquida?
+
+Lê configs/cripto/carteira_rN.yaml e o universo montado por binance_universe.py.
+Fatores com direção fixada antes, uma combinação deles e um LightGBM em walk-forward.
+Tudo com custo sobre o giro e funding. O hold-out não é lido.
+
+    uv run python scripts/cripto/carteira.py
+    uv run python scripts/cripto/carteira.py --config carteira_r3
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+from pydantic import BaseModel
+
+from neural_finance.backtest.portfolio import run_portfolio, summarize
+from neural_finance.config import CONFIGS, load_yaml, resolve
+from neural_finance.features.cross_section import (
+    FEATURES,
+    compute_features,
+    cross_rank,
+    eligible,
+    forward_returns,
+)
+from neural_finance.training.walkforward import walk_forward
+from neural_finance.venues.binance.config import load_crypto_config
+from neural_finance.venues.binance.panel import load_panel
+
+
+class Signal(BaseModel):
+    feature: str
+    sign: int
+
+
+class ModelCfg(BaseModel):
+    train_months: int = 12
+    step_h: int = 8
+
+
+class Cost(BaseModel):
+    name: str
+    per_side: float
+
+
+class Criteria(BaseModel):
+    min_sharpe: float = 1.0
+    min_months_positive: float = 0.55
+    max_top5_share: float = 0.5
+    both_halves_positive: bool = True
+
+
+class Research(BaseModel):
+    panel_start: date
+    eval_start: date
+    holdout_start: date
+    universe_top: int
+    min_history_days: int = 60
+    k: int
+    horizons_h: list[int]
+    rebalance_hour: int = 1
+    signals: dict[str, Signal]
+    combo: bool = True
+    model: ModelCfg = ModelCfg()
+    costs: list[Cost]
+    criteria: Criteria = Criteria()
+    output: Path
+
+
+MODEL_PARAMS = {
+    "n_estimators": 300, "learning_rate": 0.03, "num_leaves": 15, "min_child_samples": 200,
+    "subsample": 0.8, "subsample_freq": 1, "colsample_bytree": 0.8, "verbose": -1,
+}  # fmt: skip
+
+
+def grid_rows(panel, start: date, step_h: int, first_hour: int) -> np.ndarray:
+    """Linhas do painel a partir de `start`, nas horas first_hour + múltiplos de step_h."""
+    hours = panel.hours.astype("datetime64[h]").astype("int64") % 24
+    after = panel.hours >= np.datetime64(start.isoformat(), "ms")
+    return np.flatnonzero(after & ((hours - first_hour) % step_h == 0))
+
+
+def model_scores(cfg, panel, ranks, horizon, rows_8h, mask_8h, ret, fund) -> np.ndarray:
+    """Previsões fora da amostra em `rows_8h` (walk-forward mensal com purga)."""
+    import lightgbm as lgb
+
+    n_r, n_s = mask_8h.shape
+    x = np.stack([ranks[f][rows_8h] for f in FEATURES], axis=-1)  # (linhas, ativos, feats)
+    target = ret - np.nan_to_num(fund)
+    y = cross_rank(target, mask_8h & np.isfinite(target)) - 0.5
+    r_idx, s_idx = np.nonzero(mask_8h & np.isfinite(y))
+    ts = panel.hours[rows_8h][r_idx]
+    exit_ts = ts + np.timedelta64(horizon, "h").astype("timedelta64[ms]")
+    folds = walk_forward(ts, exit_ts, cfg.eval_start, cfg.holdout_start, cfg.model.train_months)
+    # amostras de teste: todas as linhas elegíveis do mês, mesmo sem alvo conhecido
+    all_r, all_s = np.nonzero(mask_8h)
+    all_ts = panel.hours[rows_8h][all_r]
+    score = np.full((n_r, n_s), np.nan)
+    for f in folds:
+        if len(f.train_idx) < 2000:
+            continue
+        tr = f.train_idx
+        model = lgb.LGBMRegressor(**MODEL_PARAMS, random_state=0)
+        model.fit(x[r_idx[tr], s_idx[tr]], y[r_idx[tr], s_idx[tr]])
+        t0 = np.datetime64(f.test_start.isoformat(), "ms")
+        t1 = np.datetime64(f.test_end.isoformat(), "ms")
+        te = np.flatnonzero((all_ts >= t0) & (all_ts < t1))
+        if len(te):
+            score[all_r[te], all_s[te]] = model.predict(x[all_r[te], all_s[te]])
+    return score
+
+
+def passes(s: dict, halves: tuple[float, float], c: Criteria) -> bool:
+    return (
+        s["sharpe"] >= c.min_sharpe
+        and s["months_positive"] >= c.min_months_positive
+        and np.isfinite(s["top5_share"])
+        and s["top5_share"] <= c.max_top5_share
+        and (not c.both_halves_positive or min(halves) > 0)
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    latest = sorted(p.stem for p in (CONFIGS / "cripto").glob("carteira_r*.yaml"))[-1]
+    parser.add_argument("--config", default=latest)
+    args = parser.parse_args()
+    cfg = Research.model_validate(load_yaml("cripto", args.config))
+    data = load_crypto_config()
+
+    t0 = time.monotonic()
+    universe = json.loads((data.root / "_universe" / "candidates.json").read_text())
+    symbols = universe["candidates"]
+    panel = load_panel(data.root, symbols, cfg.panel_start, cfg.holdout_start)
+    feats = compute_features(panel)
+    print(
+        f"[{args.config}] Painel: {panel.shape[0]:,} horas × {panel.shape[1]} ativos "
+        f"({len(universe['retired'])} retirados no meio do caminho). "
+        f"Avaliação de {cfg.eval_start} a {cfg.holdout_start}. ({time.monotonic() - t0:.0f} s)"
+    )
+
+    # base de 8 h para o modelo; as grades de cada horizonte são subconjuntos dela
+    rows_8h = grid_rows(panel, cfg.panel_start + timedelta(days=60), 8, cfg.rebalance_hour)
+    mask_8h = eligible(panel, rows_8h, cfg.universe_top, cfg.min_history_days * 24)
+    ranks = {f: np.full(panel.shape, np.nan) for f in FEATURES}
+    for f in FEATURES:
+        ranks[f][rows_8h] = cross_rank(feats[f][rows_8h], mask_8h)
+    print(f"Universo médio por rebalanceamento: {mask_8h.sum(1).mean():.1f} ativos.")
+
+    eval_from = np.datetime64(cfg.eval_start.isoformat(), "ms")
+    mid = eval_from + (np.datetime64(cfg.holdout_start.isoformat(), "ms") - eval_from) // 2
+    run = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    out = resolve(cfg.output) / "carteira" / f"{args.config}-{run}"
+    out.mkdir(parents=True, exist_ok=True)
+    results = []
+
+    for horizon in cfg.horizons_h:
+        t1 = time.monotonic()
+        ret8, fund8 = forward_returns(panel, rows_8h, horizon)
+        scores = {name: s.sign * ranks[s.feature][rows_8h] for name, s in cfg.signals.items()}
+        if cfg.combo:
+            scores["combo"] = np.nanmean(np.stack(list(scores.values())), axis=0)
+        scores["modelo"] = model_scores(cfg, panel, ranks, horizon, rows_8h, mask_8h, ret8, fund8)
+
+        # rebalanceamentos deste horizonte, só no período avaliado e com saída antes do hold-out
+        times = panel.hours[rows_8h]
+        step = (times.astype("datetime64[h]").astype("int64") - cfg.rebalance_hour) % horizon
+        exit_ok = times + np.timedelta64(horizon, "h") <= np.datetime64(
+            cfg.holdout_start.isoformat(), "ms"
+        )
+        sel = np.flatnonzero((times >= eval_from) & (step == 0) & exit_ok)
+        print(f"\n== Rebalanceamento a cada {horizon} h: {len(sel)} períodos "
+              f"({time.monotonic() - t1:.0f} s)")  # fmt: skip
+        print(
+            "   sinal          custo   ret a.a.  vol a.a.  Sharpe  max DD  meses+  top5   "
+            "giro   bruto  funding  custo   2023    2024    2025    2026"
+        )
+        for name, sc in scores.items():
+            for cost in cfg.costs:
+                periods = run_portfolio(
+                    times[sel], sc[sel], mask_8h[sel], ret8[sel], fund8[sel], cfg.k,
+                    cost.per_side,
+                )  # fmt: skip
+                periods.write_parquet(out / f"{name}_h{horizon}_{cost.name}.parquet")
+                s = summarize(periods, 365 * 24 / horizon)
+                halves = (
+                    float(periods.filter(pl.col("ts") < mid)["net"].sum()),
+                    float(periods.filter(pl.col("ts") >= mid)["net"].sum()),
+                )
+                yearly = periods.group_by(pl.col("ts").dt.year().alias("y")).agg(
+                    pl.col("net").sum()
+                )
+                by_year = {int(r["y"]): float(r["net"]) for r in yearly.iter_rows(named=True)}
+                ok = passes(s, halves, cfg.criteria)
+                results.append({"signal": name, "horizon_h": horizon, "cost": cost.name, **s,
+                                "halves": halves, "by_year": by_year, "passes": ok})  # fmt: skip
+                top5 = f"{s['top5_share']:5.0%}" if np.isfinite(s["top5_share"]) else "    —"
+                years = "  ".join(f"{by_year.get(y, 0):+6.0%}" for y in (2023, 2024, 2025, 2026))
+                print(
+                    f"   {name:13s}  {cost.name:5s}  {s['ann_return']:+8.1%}  {s['ann_vol']:8.1%}"
+                    f"  {s['sharpe']:+6.2f}  {s['max_drawdown']:6.1%}  {s['months_positive']:6.0%}"
+                    f"  {top5}  {s['turnover']:5.2f}  {s['gross_ann']:+6.0%}  "
+                    f"{-s['funding_ann']:+6.0%}  {-s['cost_ann']:+6.0%}  {years}"
+                    f"{'  ✓' if ok else ''}"
+                )
+
+    c = cfg.criteria
+    print(
+        f"\nCritério (definido antes): Sharpe ≥ {c.min_sharpe}, ≥ {c.min_months_positive:.0%} "
+        f"dos meses positivos, ≤ {c.max_top5_share:.0%} do lucro nos 5 melhores dias e as "
+        "duas metades do período positivas."
+    )
+    approved = [r for r in results if r["passes"]]
+    if not approved:
+        print("Nenhuma combinação aprovada.")
+    for r in approved:
+        print(f"  Aprovada: {r['signal']} · {r['horizon_h']} h · {r['cost']} "
+              f"(Sharpe {r['sharpe']:.2f})")  # fmt: skip
+    (out / "summary.json").write_text(
+        json.dumps(
+            {"config": cfg.model_dump(mode="json"), "results": results}, indent=2, default=str
+        ),  # fmt: skip
+        encoding="utf-8",
+    )
+    print(f"\nResultados em {out}")
+
+
+if __name__ == "__main__":
+    main()

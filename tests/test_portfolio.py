@@ -1,0 +1,113 @@
+"""Carteira: painel, features por ativo, universo, retorno futuro e backtest."""
+
+import numpy as np
+import pytest
+
+from neural_finance.backtest.portfolio import run_portfolio, summarize, target_weights
+from neural_finance.features.cross_section import (
+    FEATURES,
+    compute_features,
+    cross_rank,
+    eligible,
+    forward_returns,
+    rolling_sum,
+)
+from neural_finance.venues.binance.panel import Panel
+
+
+def make_panel(n_t: int = 2000, n_s: int = 6, seed: int = 0) -> Panel:
+    rng = np.random.default_rng(seed)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, (n_t, n_s)), axis=0))
+    open_ = np.vstack([close[:1], close[:-1]])
+    qv = rng.uniform(1e5, 1e6, (n_t, n_s)) * (1 + np.arange(n_s))  # ativo 5 é o mais líquido
+    funding = np.zeros((n_t, n_s))
+    funding[::8] = rng.normal(1e-4, 1e-4, (len(funding[::8]), n_s))
+    hours = np.arange(n_t).astype("timedelta64[h]") + np.datetime64("2024-01-01T00", "h")
+    return Panel(
+        hours.astype("datetime64[ms]"), [f"S{i}" for i in range(n_s)], open_, close, qv,
+        qv * rng.uniform(0.3, 0.7, (n_t, n_s)), funding,
+    )  # fmt: skip
+
+
+def test_rolling_sum_matches_naive_and_handles_nan():
+    x = np.arange(10, dtype=float)[:, None]
+    x[4] = np.nan
+    out = rolling_sum(x, 3, min_frac=0.6)
+    assert np.isnan(out[1, 0])
+    assert out[3, 0] == 1 + 2 + 3 and out[5, 0] == 3 + 5 and out[9, 0] == 7 + 8 + 9
+
+
+@pytest.mark.parametrize("t", [800, 1500, 1999])
+def test_cross_section_features_do_not_look_ahead(t):
+    p = make_panel()
+    before = compute_features(p)
+    for name in ("open", "close", "quote_volume", "taker_buy_quote", "funding"):
+        getattr(p, name)[t:] *= 1.7  # muda tudo a partir da hora t
+    after = compute_features(p)
+    for f in FEATURES:
+        np.testing.assert_array_equal(before[f][t], after[f][t], err_msg=f)
+    assert all(np.isfinite(before[f][1999]).all() for f in FEATURES)
+
+
+def test_eligible_uses_past_volume_only():
+    p = make_panel()
+    rows = np.array([1600])
+    first = eligible(p, rows, top_n=2, min_history_h=100)
+    assert first[0].tolist() == [False, False, False, False, True, True]
+    p.quote_volume[1600:, 0] *= 1e6  # o ativo 0 dispara de volume a partir de agora
+    assert (eligible(p, rows, top_n=2, min_history_h=100) == first).all()
+
+
+def test_eligible_requires_history_and_trading():
+    p = make_panel()
+    p.open[:1500, 5] = np.nan
+    p.close[:1500, 5] = np.nan  # lançado na hora 1500
+    p.open[1600, 4] = np.nan  # sem negociação nesta hora
+    mask = eligible(p, np.array([1600]), top_n=2, min_history_h=200)
+    assert mask[0].tolist() == [False, False, True, True, False, False]
+
+
+def test_forward_returns_and_retired_asset():
+    p = make_panel(n_t=100, n_s=2)
+    p.open[:, :] = 100.0
+    p.close[:, :] = 100.0
+    p.open[30, 0] = 110.0
+    p.open[25:, 1] = np.nan  # ativo 1 é retirado: última barra é a 24
+    p.close[25:, 1] = np.nan
+    p.close[24, 1] = 50.0
+    p.funding[:] = 0.0
+    p.funding[[20, 28], 0] = [1e-4, 2e-4]
+    ret, fund = forward_returns(p, np.array([20]), horizon=10)
+    assert ret[0, 0] == pytest.approx(0.10)
+    assert ret[0, 1] == pytest.approx(-0.50)  # sai no último fechamento
+    assert fund[0, 0] == pytest.approx(3e-4)  # cobranças das horas 20 a 29
+    ret, _ = forward_returns(p, np.array([95]), horizon=10)
+    assert np.isnan(ret).all()  # sem 10 horas à frente
+
+
+def test_target_weights_and_cross_rank():
+    score = np.array([0.1, 0.9, 0.5, np.nan, 0.3, 0.7])
+    mask = np.array([True, True, True, True, True, False])
+    w = target_weights(score, mask, k=1)
+    assert w.tolist() == [-0.5, 0.5, 0, 0, 0, 0]
+    assert target_weights(score, mask, k=3).sum() == 0  # só 4 elegíveis com nota
+    r = cross_rank(np.array([[3.0, 1.0, 2.0, np.nan]]), np.array([[True, True, True, True]]))
+    assert r[0, :3].tolist() == [1.0, 0.0, 0.5] and np.isnan(r[0, 3])
+
+
+def test_portfolio_turnover_costs_and_funding_sign():
+    times = np.array(["2024-01-01T01", "2024-01-01T09"], dtype="datetime64[ms]")
+    score = np.array([[1.0, 2.0, 3.0, 4.0], [4.0, 2.0, 3.0, 1.0]])
+    mask = np.ones_like(score, dtype=bool)
+    ret = np.array([[0.0, 0.0, 0.0, 0.02], [0.0, 0.0, 0.0, 0.0]])
+    fund = np.array([[0.001, 0.0, 0.0, 0.001], [0.0, 0.0, 0.0, 0.0]])
+    out = run_portfolio(times, score, mask, ret, fund, k=1, cost_per_side=0.001)
+    first, second = out.row(0, named=True), out.row(1, named=True)
+    # comprado no ativo 3 (+0,5), vendido no 0 (−0,5): bruto 0,5·2% = 1%
+    assert first["gross"] == pytest.approx(0.01)
+    # comprado paga 0,1% × 0,5; vendido recebe 0,1% × 0,5: zera
+    assert first["funding"] == pytest.approx(0.0)
+    assert first["turnover"] == pytest.approx(1.0) and first["cost"] == pytest.approx(0.001)
+    assert second["turnover"] == pytest.approx(2.0)  # inverte as duas pontas
+    s = summarize(out, periods_per_year=365 * 3)
+    assert s["turnover"] == pytest.approx(1.5)

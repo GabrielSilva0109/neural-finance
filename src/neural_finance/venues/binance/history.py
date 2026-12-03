@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -18,15 +19,19 @@ from pathlib import Path
 
 import polars as pl
 
+KLINE_COLUMNS = [
+    "open_time", "open", "high", "low", "close", "volume", "close_time", "quote_volume",
+    "count", "taker_buy_volume", "taker_buy_quote_volume", "ignore",
+]  # fmt: skip
+
 COLUMNS = {
     "aggTrades": [
         "agg_trade_id", "price", "quantity", "first_trade_id", "last_trade_id",
         "transact_time", "is_buyer_maker",
     ],
-    "klines_1m": [
-        "open_time", "open", "high", "low", "close", "volume", "close_time", "quote_volume",
-        "count", "taker_buy_volume", "taker_buy_quote_volume", "ignore",
-    ],
+    "klines_1m": KLINE_COLUMNS,
+    "klines_1h": KLINE_COLUMNS,
+    "klines_1d": KLINE_COLUMNS,
     "fundingRate": ["calc_time", "funding_interval_hours", "last_funding_rate"],
     # Posicionamento a cada 5 min: open interest, long/short dos grandes traders e de
     # todas as contas, e razão compra/venda do volume agressor. Dias antigos têm vazios.
@@ -36,7 +41,7 @@ COLUMNS = {
         "count_long_short_ratio", "sum_taker_long_short_vol_ratio",
     ],
 }  # fmt: skip
-MONTHLY_ONLY = {"fundingRate"}
+MONTHLY_ONLY = {"fundingRate", "klines_1h", "klines_1d"}  # um arquivo por mês
 TEXT_ONLY = {"metrics"}  # lido como texto; a conversão fica para quem carrega
 
 
@@ -49,8 +54,9 @@ class HistoryFile:
     def url(self, base: str) -> str:
         freq = "monthly" if self.kind in MONTHLY_ONLY else "daily"
         sym = self.symbol
-        if self.kind == "klines_1m":
-            return f"{base}/{freq}/klines/{sym}/1m/{sym}-1m-{self.period}.zip"
+        if self.kind.startswith("klines_"):
+            iv = self.kind.removeprefix("klines_")
+            return f"{base}/{freq}/klines/{sym}/{iv}/{sym}-{iv}-{self.period}.zip"
         return f"{base}/{freq}/{self.kind}/{sym}/{sym}-{self.kind}-{self.period}.zip"
 
     def target(self, root: Path) -> Path:
@@ -83,9 +89,19 @@ def verify_checksum(zip_bytes: bytes, checksum_text: str) -> bool:
     return hashlib.sha256(zip_bytes).hexdigest() == expected
 
 
-def _get(url: str, timeout: float) -> bytes:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return resp.read()
+def _get(url: str, timeout: float, attempts: int = 4) -> bytes:
+    """GET com novas tentativas para falhas de rede passageiras. 404 não se repete."""
+    for i in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if i == attempts - 1:
+                raise
+            time.sleep(2**i)
+    raise AssertionError("inalcançável")
 
 
 def download(f: HistoryFile, base: str, root: Path, timeout: float = 120) -> str:

@@ -1,0 +1,38 @@
+# Rodada 3 (03/12/2026): carteira comprada e vendida em vários perpétuos.
+# Grade fixada ANTES de rodar; não mudar depois de ver o resultado.
+panel_start: "2021-11-01"   # aquecimento: as features precisam de até 30 dias de passado
+eval_start: "2023-01-01"    # mesmo período avaliado nas rodadas 1 e 2
+holdout_start: "2026-06-01" # nada daqui em diante é lido
+
+universe_top: 30            # os 30 de maior volume financeiro nos 30 dias anteriores
+min_history_days: 60
+k: 5                        # 5 comprados e 5 vendidos, pesos iguais
+horizons_h: [8, 24]         # rebalanceia a cada 8 h ou a cada 24 h
+rebalance_hour: 1           # 01h, 09h e 17h UTC: 1 h depois das cobranças de funding
+
+# Sinais com direção definida antes, pelo que a literatura de cripto relata.
+# sign +1: compra os de maior valor; -1: compra os de menor valor.
+signals:
+  momentum_7d: {feature: mom_168h, sign: 1}
+  momentum_30d: {feature: mom_720h, sign: 1}
+  reversao_1d: {feature: mom_24h, sign: -1}
+  funding: {feature: funding_72h, sign: -1}   # vende quem paga funding alto (carrego)
+combo: true                 # média dos percentis dos 4 sinais acima
+
+# Modelo: LightGBM sobre os percentis de todas as features, prevendo o percentil do
+# retorno líquido de funding no horizonte. Walk-forward mensal, 12 meses de treino.
+model:
+  train_months: 12
+  step_h: 8
+
+costs:
+  - {name: taker, per_side: 0.0010}   # 0,05% de taxa + 0,05% de slippage (altcoins)
+  - {name: maker, per_side: 0.0004}   # otimista: 0,02% + 0,02%
+
+criteria:
+  min_sharpe: 1.0
+  min_months_positive: 0.55
+  max_top5_share: 0.5       # fração do lucro nos 5 melhores dias
+  both_halves_positive: true # 1ª e 2ª metade do período, cada uma positiva
+
+output: data/research/cripto

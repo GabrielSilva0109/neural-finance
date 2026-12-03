@@ -180,6 +180,17 @@ Tabelas novas em `journal.duckdb`: `lessons` (regra, evidência, status: candida
 | 3. Sinais ao vivo | O sistema dá sinais em tempo real e registra a execução simulada, com relatório semanal e retreino campeão × desafiante | 4 semanas ou mais, resultado dentro da faixa do backtest e sem falha operacional |
 | 4. Conta real | Você executa os sinais na Rico com 1 contrato e limites de risco definidos. Aqui se decide se vale automatizar as ordens | — |
 
+## Pesquisa em cripto: resultados
+
+Cada rodada tem a config em `configs/cripto/` e os resultados em `data/research/cripto/`. O hold-out (a partir de 01/06/2026) ainda não foi usado.
+
+| Rodada | O que testou | Resultado |
+|---|---|---|
+| 1 (03/12/2026) | BTC, um ativo por vez. Features de preço de curto prazo; horizontes de 15, 60 e 240 min | Ganho antes do custo de 0 a 5 bps por trade, contra 12 bps de custo. Negativo em todas as combinações |
+| 2 (03/12/2026) | BTC. Horizontes de 4, 12 e 24 h; alvo mínimo de 1%; mais posicionamento, ETH, escalas longas e funding médio; três cenários de custo | Os dados novos melhoram o resultado antes do custo, mas só para cerca de 5 bps. Só o horizonte de 4 h com features completas mostra sinal acima do ruído. Nenhuma combinação aprovada, nem com custo de 4 bps |
+
+**Decisão (03/12/2026):** parar de prever a direção de um ativo só. O próximo passo é uma carteira de vários perpétuos: ordenar 20 a 30 ativos por sinal, comprar os melhores e vender os piores. A rede neural (fase 2) só entra depois que um baseline passar no critério.
+
 ## Em aberto
 
 - Formato do ativo no RTD (sufixo `_F_0`) e dos valores (separador decimal, data e hora): confirmar com `scripts/rtd_probe.py` com o Rico Trader aberto.

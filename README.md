@@ -32,8 +32,22 @@ Dados públicos: não precisa de conta nem de chave de API.
 | `historico` | Baixa o histórico oficial de data.binance.vision para `data/raw/binance/um/`. Retoma de onde parou |
 | `gravar` | Grava ao vivo negócios, melhor oferta e mark price/funding. Reconecta sozinho |
 | `buracos` | Trechos sem dados e quedas de conexão de um dia (UTC) |
+| `universo` | Monta o universo de perpétuos (inclusive os retirados) e baixa as barras de 1 h e o funding |
+| `fase1` | Pesquisa de um ativo por vez (rodadas 1 e 2) |
+| `carteira` | Pesquisa da carteira comprada e vendida (rodadas 3 e 4) |
+| `sinais` | **Fase 3.** Sinais da carteira em papel, gravados no diário. `--loop` roda a cada 8 h; `--simular` mostra sem gravar; `--capital 5000` muda o capital das quantidades |
+| `acompanhamento` | Resultado dos sinais em papel contra a faixa do backtest |
 
-Pares, datas e endereços: [configs/cripto/data.yaml](configs/cripto/data.yaml).
+Pares, datas e endereços: [configs/cripto/data.yaml](configs/cripto/data.yaml). Estratégias dos sinais: [configs/cripto/sinais.yaml](configs/cripto/sinais.yaml).
+
+Os sinais saem às 22h, 06h e 14h (Brasília), 2 min depois da hora cheia. Para rodar sozinho, agende no Windows (sem janela, só com você logado; a saída vai para `data/journal/sinais.log`):
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/cripto/agendar_sinais.ps1            # agenda
+powershell -ExecutionPolicy Bypass -File scripts/cripto/agendar_sinais.ps1 -Remover   # remove
+```
+
+Ou deixe `cripto sinais --loop` aberto num terminal. Se o computador ficar desligado, a próxima execução refaz os rebalanceamentos perdidos (marcados como `replay`, fora do acompanhamento).
 
 ### B3 (WIN pelo Rico Trader)
 

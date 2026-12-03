@@ -1,0 +1,240 @@
+"""Diário de decisões da carteira (DuckDB), um arquivo por mercado.
+
+Cada rebalanceamento grava uma linha em `decisions` e uma linha por ativo elegível em
+`positions` (inclusive os que ficaram de fora, com peso 0: o que não foi escolhido
+também é informação). Quando o período termina, o resultado vai para `outcomes`.
+
+mode: 'paper' é sinal ao vivo sem dinheiro; 'replay' é reconstrução com dados passados,
+usada só para aquecer o estado (faixa de tolerância e volatilidade) e nunca entra no
+acompanhamento.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+import duckdb
+import polars as pl
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS decisions (
+    strategy VARCHAR NOT NULL,
+    ts TIMESTAMP NOT NULL,          -- hora do rebalanceamento (UTC)
+    mode VARCHAR NOT NULL,          -- paper | replay
+    horizon_h INTEGER NOT NULL,
+    exposure DOUBLE,                -- escala de risco aplicada aos pesos
+    vol DOUBLE,                     -- volatilidade anual usada na escala
+    turnover DOUBLE,
+    cost DOUBLE,
+    n_eligible INTEGER,
+    positions INTEGER,
+    git VARCHAR,                    -- versão do código que decidiu
+    created_at TIMESTAMP NOT NULL,  -- quando rodou (UTC); a diferença para ts é o atraso
+    PRIMARY KEY (strategy, ts)
+);
+CREATE TABLE IF NOT EXISTS positions (
+    strategy VARCHAR NOT NULL,
+    ts TIMESTAMP NOT NULL,
+    symbol VARCHAR NOT NULL,
+    score DOUBLE,                   -- nota no rebalanceamento (maior = comprar)
+    value DOUBLE,                   -- valor da feature que gerou a nota
+    base_weight DOUBLE,             -- peso sem a escala de risco
+    weight DOUBLE,                  -- peso efetivo, fração do capital da estratégia
+    ref_price DOUBLE,               -- abertura da hora do rebalanceamento
+    PRIMARY KEY (strategy, ts, symbol)
+);
+CREATE TABLE IF NOT EXISTS outcomes (
+    strategy VARCHAR NOT NULL,
+    ts TIMESTAMP NOT NULL,          -- a decisão a que o resultado se refere
+    end_ts TIMESTAMP NOT NULL,
+    gross DOUBLE,
+    funding DOUBLE,
+    cost DOUBLE,
+    net DOUBLE,
+    unscaled DOUBLE,                -- sem a escala de risco (alimenta a volatilidade)
+    positions INTEGER,
+    PRIMARY KEY (strategy, ts)
+);
+"""
+
+
+@dataclass(frozen=True)
+class Decision:
+    strategy: str
+    ts: datetime
+    mode: str
+    horizon_h: int
+    exposure: float
+    cost: float
+    positions: int
+
+
+@dataclass(frozen=True)
+class Holding:
+    symbol: str
+    score: float | None
+    value: float | None
+    base_weight: float
+    weight: float
+    ref_price: float
+
+
+class Journal:
+    def __init__(self, con: duckdb.DuckDBPyConnection):
+        self.con = con
+        self.con.execute(SCHEMA)
+
+    @classmethod
+    def open(cls, path: Path, scratch: bool = False) -> Journal:
+        """scratch: cópia em memória (para simular sem gravar nada no arquivo)."""
+        if not scratch:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return cls(duckdb.connect(str(path)))
+        journal = cls(duckdb.connect(":memory:"))
+        if path.exists():
+            journal.con.execute(f"ATTACH '{path.as_posix()}' AS src (READ_ONLY)")
+            for table in ("decisions", "positions", "outcomes"):
+                journal.con.execute(f"INSERT INTO {table} SELECT * FROM src.{table}")
+            journal.con.execute("DETACH src")
+        return journal
+
+    def close(self) -> None:
+        self.con.close()
+
+    def __enter__(self) -> Journal:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # leitura
+
+    def decision(self, strategy: str, ts: datetime) -> Decision | None:
+        return self._one("WHERE strategy = ? AND ts = ?", [strategy, ts])
+
+    def last_decision(
+        self, strategy: str, before: datetime, mode: str | None = None
+    ) -> Decision | None:
+        where = "WHERE strategy = ? AND ts < ?" + (" AND mode = ?" if mode else "")
+        params = [strategy, before, *([mode] if mode else [])]
+        return self._one(where + " ORDER BY ts DESC LIMIT 1", params)
+
+    def _one(self, where: str, params: list) -> Decision | None:
+        row = self.con.execute(
+            "SELECT strategy, ts, mode, horizon_h, exposure, cost, positions FROM decisions "
+            + where,
+            params,
+        ).fetchone()
+        return Decision(*row) if row else None
+
+    def holdings(self, strategy: str, ts: datetime) -> list[Holding]:
+        rows = self.con.execute(
+            "SELECT symbol, score, value, base_weight, weight, ref_price FROM positions "
+            "WHERE strategy = ? AND ts = ? ORDER BY weight DESC, symbol",
+            [strategy, ts],
+        ).fetchall()
+        return [Holding(*r) for r in rows]
+
+    def has_outcome(self, strategy: str, ts: datetime) -> bool:
+        q = "SELECT 1 FROM outcomes WHERE strategy = ? AND ts = ?"
+        return self.con.execute(q, [strategy, ts]).fetchone() is not None
+
+    def history(self, strategy: str, until: datetime) -> list[float]:
+        """Retornos sem escala dos períodos com posição encerrados até `until`, em ordem."""
+        rows = self.con.execute(
+            "SELECT unscaled FROM outcomes WHERE strategy = ? AND end_ts <= ? "
+            "AND positions > 0 AND unscaled IS NOT NULL ORDER BY ts",
+            [strategy, until],
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def held_symbols(self) -> set[str]:
+        """Ativos com peso na decisão mais recente de cada estratégia."""
+        rows = self.con.execute(
+            """SELECT DISTINCT p.symbol FROM positions p
+               JOIN (SELECT strategy, max(ts) AS ts FROM decisions GROUP BY strategy) d
+                 USING (strategy, ts)
+               WHERE p.weight != 0"""
+        ).fetchall()
+        return {r[0] for r in rows}
+
+    def outcomes(self, mode: str = "paper") -> pl.DataFrame:
+        return self.con.execute(
+            """SELECT o.*, d.exposure, d.created_at FROM outcomes o
+               JOIN decisions d USING (strategy, ts)
+               WHERE d.mode = ? ORDER BY o.strategy, o.ts""",
+            [mode],
+        ).pl()
+
+    def decisions(self, mode: str = "paper") -> pl.DataFrame:
+        q = "SELECT * FROM decisions WHERE mode = ? ORDER BY strategy, ts"
+        return self.con.execute(q, [mode]).pl()
+
+    # escrita
+
+    def write_decision(
+        self,
+        decision: Decision,
+        vol: float,
+        turnover: float,
+        n_eligible: int,
+        git: str,
+        created_at: datetime,
+        holdings: list[Holding],
+    ) -> None:
+        d = decision
+        self.con.execute(
+            "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [d.strategy, d.ts, d.mode, d.horizon_h, d.exposure, vol, turnover, d.cost,
+             n_eligible, d.positions, git, created_at],
+        )  # fmt: skip
+        if holdings:
+            rows = pl.DataFrame(
+                [(d.strategy, d.ts, h.symbol, h.score, h.value, h.base_weight, h.weight,
+                  h.ref_price) for h in holdings],
+                schema={"strategy": pl.String, "ts": pl.Datetime("us"), "symbol": pl.String,
+                        "score": pl.Float64, "value": pl.Float64, "base_weight": pl.Float64,
+                        "weight": pl.Float64, "ref_price": pl.Float64},
+                orient="row",
+            )  # fmt: skip
+            self.con.register("_new_positions", rows)
+            self.con.execute("INSERT INTO positions SELECT * FROM _new_positions")
+            self.con.unregister("_new_positions")
+
+    def write_outcome(
+        self,
+        strategy: str,
+        ts: datetime,
+        end_ts: datetime,
+        gross: float,
+        funding: float,
+        cost: float,
+        unscaled: float,
+        positions: int,
+    ) -> None:
+        self.con.execute(
+            "INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [strategy, ts, end_ts, gross, funding, cost, gross - funding - cost, unscaled,
+             positions],
+        )  # fmt: skip
+
+    def delete_from(self, strategy: str, ts: datetime) -> None:
+        """Apaga as decisões de `strategy` a partir de `ts` (para refazer)."""
+        for table in ("outcomes", "positions", "decisions"):
+            self.con.execute(f"DELETE FROM {table} WHERE strategy = ? AND ts >= ?", [strategy, ts])
+
+    def transaction(self) -> _Transaction:
+        return _Transaction(self.con)
+
+
+class _Transaction:
+    def __init__(self, con: duckdb.DuckDBPyConnection):
+        self.con = con
+
+    def __enter__(self) -> None:
+        self.con.execute("BEGIN TRANSACTION")
+
+    def __exit__(self, exc_type: object, *_: object) -> None:
+        self.con.execute("ROLLBACK" if exc_type else "COMMIT")

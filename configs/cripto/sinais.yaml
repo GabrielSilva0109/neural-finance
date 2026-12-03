@@ -1,0 +1,36 @@
+# Fase 3 (03/12/2026): sinais ao vivo, sem dinheiro, das 3 configurações aprovadas na
+# rodada 4 e no teste do período reservado. Os parâmetros da estratégia são os da rodada 4:
+# mudar qualquer um deles exige uma nova rodada de pesquisa, não um ajuste aqui.
+universe_top: 30
+min_history_days: 60
+k: 5
+k_exit: 10
+rebalance_hour: 1             # 01, 09 e 17 UTC (22h, 06h e 14h em Brasília)
+target_vol: 0.20
+vol_window_days: 30
+prior_vol: 0.6
+cost_per_side: 0.0007         # cenário 'misto', o que decidiu a aprovação
+
+strategies:
+  funding_8h: {feature: funding_72h, sign: -1, horizon_h: 8}
+  funding_24h: {feature: funding_72h, sign: -1, horizon_h: 24}
+  momentum_30d_8h: {feature: mom_720h, sign: 1, horizon_h: 8}
+
+# Só para as ordens consolidadas: quanto do capital vai para cada estratégia.
+allocation: {funding_8h: 0.3333, funding_24h: 0.3333, momentum_30d_8h: 0.3334}
+capital_usdt: 1000            # só para calcular quantidades; mude com --capital
+
+# Coleta ao vivo (API pública, sem chave)
+prefilter_top: 80             # os 80 de maior volume em 24 h, mais o que estiver em carteira
+panel_days: 110               # 60 dias de histórico mínimo + ~50 dias para reconstruir o estado
+run_delay_minutes: 2          # roda 2 min depois da hora cheia, para a Binance fechar a barra
+late_warning_minutes: 60      # avisa se a decisão sair mais de 1 h depois do rebalanceamento
+
+journal: data/journal/cripto.duckdb
+
+# Backtest da rodada 4 (2023-01 a 2026-05, custo misto): retorno líquido por período.
+# O acompanhamento compara o resultado em papel com esta faixa.
+reference:
+  funding_8h: {mean: 0.000252, sd: 0.007125}
+  funding_24h: {mean: 0.000830, sd: 0.013491}
+  momentum_30d_8h: {mean: 0.000233, sd: 0.007215}

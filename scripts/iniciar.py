@@ -26,6 +26,9 @@ ACTIONS: dict[str, dict[str, str]] = {
         "buracos": "cripto/binance_gaps.py",
         "fase1": "cripto/fase1.py",
         "universo": "cripto/binance_universe.py",
+        "carteira": "cripto/carteira.py",
+        "sinais": "cripto/sinais.py",
+        "acompanhamento": "cripto/acompanhamento.py",
     },
 }
 

@@ -120,7 +120,7 @@ O sistema melhora com o histórico das próprias decisões, mas sem decorar ruí
 
 ### Diário de decisões
 
-Fica em `journal/`, gravando em `data/journal.duckdb`. Backtest, sinais ao vivo e conta real usam o mesmo formato (coluna `modo`), para dar para comparar os três.
+Fica em `journal/`, com um arquivo por mercado (`data/journal/cripto.duckdb` em cripto). Backtest, sinais ao vivo e conta real usam o mesmo formato (coluna `mode`), para dar para comparar os três. As tabelas abaixo são o plano para o WIN; a carteira de cripto já grava `decisions`, `positions` e `outcomes` (ver [Fase 3 em cripto](#fase-3-em-cripto-sinais-em-papel-desde-03122026)).
 
 | Tabela | O que guarda |
 |---|---|
@@ -182,7 +182,7 @@ Tabelas novas em `journal.duckdb`: `lessons` (regra, evidência, status: candida
 
 ## Pesquisa em cripto: resultados
 
-Cada rodada tem a config em `configs/cripto/` e os resultados em `data/research/cripto/`. O hold-out (a partir de 01/06/2026) ainda não foi usado.
+Cada rodada tem a config em `configs/cripto/` e os resultados em `data/research/cripto/`. O período reservado (hold-out, a partir de 01/06/2026) foi usado uma vez, em 03/12/2026, nas 3 configurações aprovadas na rodada 4 (ver abaixo).
 
 | Rodada | O que testou | Resultado |
 |---|---|---|
@@ -202,6 +202,43 @@ O universo vem de `scripts/cripto/binance_universe.py`: 387 candidatos, inclusiv
 | Período reservado (jun–nov/2026, rodado uma vez) | As 3 aprovadas, sem mudança. Critério: líquido positivo e queda até 35% | As 3 passaram: +13%, +16% e +16% em 6 meses, com quedas de 10% a 16%. Mas sem os 5 melhores dias as 3 ficam negativas, e o lucro veio de outubro e novembro. A exposição caiu para cerca de 0,33 porque o mercado ficou mais volátil |
 
 **Leitura:** as 3 configurações não quebraram fora da amostra. Mas 6 meses e um lucro concentrado em poucos dias são evidência fraca. O período reservado já foi usado e não serve mais como teste independente. A próxima prova são os sinais ao vivo (fase 3), sem dinheiro.
+
+### Fase 3 em cripto: sinais em papel (desde 03/12/2026)
+
+`cripto sinais` roda nos rebalanceamentos (01, 09 e 17 UTC = 22h, 06h e 14h em Brasília) e dá as posições das 3 configurações aprovadas, com os parâmetros da rodada 4 ([configs/cripto/sinais.yaml](../configs/cripto/sinais.yaml)). Ele não manda ordem e não usa chave: você executa, se quiser.
+
+**Como funciona.** A cada execução:
+1. Baixa pela API pública as barras de 1 h e o funding dos últimos 110 dias. São os 80 perpétuos de maior volume em 24 h, mais os que estão em carteira.
+2. Monta o painel e decide com as mesmas funções do backtest (`panel_from_frames`, `compute_features`, `eligible`, `decide`, `exposure_for`, `period_result`).
+3. Lê o estado no diário: os pesos em carteira, para a faixa de tolerância, e os retornos passados, para a escala de risco.
+
+O ao vivo é o backtest continuado a partir do diário.
+
+**Conferências (regra 2):**
+- O painel da API e o painel do histórico baixado são iguais em 100% dos valores (25 ativos, cerca de 2.450 horas). As features batem até 1e-16.
+- Um teste roda o ao vivo hora a hora sobre um mercado sintético e compara com o backtest contínuo. A comparação vale com e sem buraco, e decisões e resultados batem exatamente.
+- O mesmo teste falha se o estado do diário for ignorado, ou se a decisão olhar a barra ainda aberta.
+
+**Diário:** `data/journal/cripto.duckdb`, com três tabelas:
+- `decisions`: uma linha por rebalanceamento e estratégia;
+- `positions`: todos os elegíveis, com a nota e o valor da feature, inclusive os que ficaram de fora;
+- `outcomes`: o resultado de cada período quando ele termina.
+
+A coluna `mode` separa `paper` (sinal dado na hora) de `replay` (reconstrução com dados passados). A reconstrução aquece o estado na primeira execução e cobre os rebalanceamentos perdidos com o computador desligado. Ela nunca entra no acompanhamento.
+
+**Regras próprias do ao vivo:**
+- A primeira decisão em papel de cada estratégia só sai na hora, até 60 min depois do rebalanceamento. Começar com uma decisão velha poria no registro horas em que não dava para seguir o sinal.
+- Ativo com retirada marcada pela Binance, ou fora de negociação, não entra. O backtest não tinha como saber disso.
+- A hora vem de `/fapi/v1/time`. O `serverTime` do `exchangeInfo` vem de cache e estava 8 h atrasado.
+
+**Acompanhamento:** `cripto acompanhamento` soma o líquido dos períodos em papel de cada estratégia. Depois compara com a faixa do backtest: n × média ± 2 desvios × √n, por período, como está em `reference` no config.
+
+**Critério para terminar (fase 3):** pelo menos 4 semanas, até 31/12/2026, com três condições:
+- cada estratégia fica acima do limite inferior da faixa;
+- nenhum rebalanceamento perdido fica sem reconstrução;
+- nenhuma falha de dados passa sem aviso.
+
+Com 4 semanas a faixa é larga, cerca de ±13% para o funding de 8 h contra um esperado de +2%. Por isso esse teste só pega desastre ou bug: não confirma a vantagem. A exposição ao vivo começou em 15 a 18%, porque a volatilidade dos últimos 30 dias está em 110 a 130% ao ano. Isso também deixa o resultado esperado menor que o do backtest.
 
 ## Em aberto
 

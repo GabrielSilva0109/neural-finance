@@ -9,6 +9,9 @@ comprado quando a taxa é positiva e recebido por quem está vendido.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+
 import numpy as np
 import polars as pl
 
@@ -53,6 +56,128 @@ def buffered_weights(
     return w
 
 
+@dataclass
+class Step:
+    """Um rebalanceamento: a decisão em `ts` e o resultado até o próximo."""
+
+    ts: np.datetime64
+    base: np.ndarray  # pesos sem a escala de risco
+    weights: np.ndarray  # pesos efetivos (base × exposure)
+    exposure: float
+    vol: float  # volatilidade anual usada na escala (NaN sem alvo)
+    turnover: float
+    cost: float
+    gross: float
+    funding: float
+    unscaled: float  # retorno da carteira sem escala, líquido de funding (entra no histórico)
+    positions: int
+
+    @property
+    def net(self) -> float:
+        return self.gross - self.funding - self.cost
+
+
+@dataclass
+class State:
+    """O que passa de um rebalanceamento para o seguinte."""
+
+    base: np.ndarray  # pesos sem escala em carteira (a faixa de tolerância olha para eles)
+    weights: np.ndarray  # pesos efetivos em carteira (o giro é medido contra eles)
+    history: list[float]  # retornos sem escala dos períodos encerrados com posição
+
+    @classmethod
+    def empty(cls, n: int) -> State:
+        return cls(np.zeros(n), np.zeros(n), [])
+
+    def after(self, step: Step) -> State:
+        history = [*self.history, step.unscaled] if step.positions else self.history
+        return State(step.base, step.weights, history)
+
+
+def period_result(
+    base: np.ndarray, scale: float, ret: np.ndarray, funding: np.ndarray
+) -> tuple[float, float, float]:
+    """(bruto, funding, retorno sem escala líquido de funding) de um período encerrado."""
+    held = base != 0
+    base_gross = float((base[held] * ret[held]).sum())
+    base_funding = float((base[held] * np.nan_to_num(funding[held])).sum())
+    return base_gross * scale, base_funding * scale, base_gross - base_funding
+
+
+def exposure_for(
+    history: Sequence[float],
+    target_vol: float | None,
+    periods_per_year: float,
+    vol_window: int,
+    prior_vol: float,
+) -> tuple[float, float]:
+    """(exposição, volatilidade anual usada). Só olha períodos já encerrados."""
+    if target_vol is None:
+        return 1.0, float("nan")
+    recent = list(history)[-vol_window:]
+    vol = float(np.std(recent, ddof=1) * np.sqrt(periods_per_year)) if len(recent) >= 30 else 0.0
+    used = vol if vol > 0 else prior_vol
+    return min(1.0, target_vol / used), used
+
+
+def decide(
+    score: np.ndarray,
+    mask: np.ndarray,
+    base_prev: np.ndarray,
+    k: int,
+    k_exit: int | None = None,
+) -> np.ndarray:
+    """Pesos sem escala de uma decisão. É a mesma função no backtest e ao vivo (regra 2)."""
+    if k_exit is None:
+        return target_weights(score, mask, k)
+    return buffered_weights(score, mask, base_prev, k, k_exit)
+
+
+def iter_portfolio(
+    times: np.ndarray,
+    score: np.ndarray,
+    mask: np.ndarray,
+    fwd_ret: np.ndarray,
+    fwd_funding: np.ndarray,
+    k: int,
+    cost_per_side: float,
+    k_exit: int | None = None,
+    target_vol: float | None = None,
+    periods_per_year: float = 365 * 3,
+    vol_window: int = 90,
+    prior_vol: float = 0.6,
+    state: State | None = None,
+) -> Iterator[Step]:
+    """Os rebalanceamentos em ordem. Todas as matrizes: linhas = `times`.
+
+    k_exit: faixa de tolerância (ver buffered_weights); None = sem faixa.
+    target_vol: volatilidade anual desejada. A exposição de cada período é
+    target_vol / volatilidade dos últimos `vol_window` períodos da carteira sem escala
+    (só passado), limitada a 1. Sem histórico suficiente, usa `prior_vol`.
+    state: de onde continuar (o ao vivo passa o que está no diário); None = do zero.
+    """
+    state = state or State.empty(score.shape[1])
+    base_prev, prev = state.base, state.weights
+    history = list(state.history)  # retornos sem escala, só de períodos já encerrados
+    for i, t in enumerate(times):
+        base = decide(score[i], mask[i], base_prev, k, k_exit)
+        held = base != 0
+        if held.any() and not np.isfinite(fwd_ret[i, held]).all():
+            base = np.zeros_like(base)  # sem preço de saída para algum ativo: não opera
+            held = base != 0
+        scale, vol = exposure_for(history, target_vol, periods_per_year, vol_window, prior_vol)
+        w = base * scale
+        turnover = float(np.abs(w - prev).sum())
+        gross, funding, unscaled = period_result(base, scale, fwd_ret[i], fwd_funding[i])
+        yield Step(
+            t, base, w, scale, vol, turnover, turnover * cost_per_side,
+            gross, funding, unscaled, int(held.sum()),
+        )  # fmt: skip
+        if held.any():
+            history.append(unscaled)
+        base_prev, prev = base, w
+
+
 def run_portfolio(
     times: np.ndarray,
     score: np.ndarray,
@@ -67,43 +192,15 @@ def run_portfolio(
     vol_window: int = 90,
     prior_vol: float = 0.6,
 ) -> pl.DataFrame:
-    """Uma linha por rebalanceamento. Todas as matrizes: linhas = `times`.
-
-    k_exit: faixa de tolerância (ver buffered_weights); None = sem faixa.
-    target_vol: volatilidade anual desejada. A exposição de cada período é
-    target_vol / volatilidade dos últimos `vol_window` períodos da carteira sem escala
-    (só passado), limitada a 1. Sem histórico suficiente, usa `prior_vol`.
-    """
-    base_prev = np.zeros(score.shape[1])
-    prev = np.zeros(score.shape[1])
-    history: list[float] = []  # retornos da carteira sem escala, só períodos já encerrados
-    rows = []
-    for i, t in enumerate(times):
-        if k_exit is None:
-            base = target_weights(score[i], mask[i], k)
-        else:
-            base = buffered_weights(score[i], mask[i], base_prev, k, k_exit)
-        held = base != 0
-        if held.any() and not np.isfinite(fwd_ret[i, held]).all():
-            base = np.zeros_like(base)  # sem preço de saída para algum ativo: não opera
-            held = base != 0
-        scale = 1.0
-        if target_vol is not None:
-            recent = history[-vol_window:]
-            vol = np.std(recent, ddof=1) * np.sqrt(periods_per_year) if len(recent) >= 30 else 0
-            scale = min(1.0, target_vol / (vol if vol > 0 else prior_vol))
-        w = base * scale
-        turnover = float(np.abs(w - prev).sum())
-        base_gross = float((base[held] * fwd_ret[i, held]).sum())
-        base_funding = float((base[held] * np.nan_to_num(fwd_funding[i, held])).sum())
-        gross, funding = base_gross * scale, base_funding * scale
-        cost = turnover * cost_per_side
-        rows.append(
-            (t, gross, funding, turnover, cost, gross - funding - cost, int(held.sum()), scale)
-        )
-        if held.any():
-            history.append(base_gross - base_funding)
-        base_prev, prev = base, w
+    """Uma linha por rebalanceamento (ver iter_portfolio)."""
+    steps = iter_portfolio(
+        times, score, mask, fwd_ret, fwd_funding, k, cost_per_side, k_exit, target_vol,
+        periods_per_year, vol_window, prior_vol,
+    )  # fmt: skip
+    rows = [
+        (s.ts, s.gross, s.funding, s.turnover, s.cost, s.net, s.positions, s.exposure)
+        for s in steps
+    ]
     return pl.DataFrame(
         rows,
         schema={

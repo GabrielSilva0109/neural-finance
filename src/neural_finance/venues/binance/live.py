@@ -1,0 +1,189 @@
+"""Dados ao vivo pela API REST pública dos futuros da Binance (sem chave).
+
+Monta o mesmo painel do backtest (panel_from_frames) com as barras de 1 h e o funding
+mais recentes. A barra da hora corrente ainda não fechou: dela só a abertura é usada
+(fechamento e volumes ficam NaN), que é o que o backtest sabe no início da hora.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import numpy as np
+import polars as pl
+
+from neural_finance.venues.binance.panel import KLINE_COLS, Panel, hour_grid, panel_from_frames
+from neural_finance.venues.binance.symbols import SymbolSpec, parse_exchange_info
+from neural_finance.venues.binance.universe import is_tradable_usdt_perp
+
+HOUR_MS = 3_600_000
+NO_DELIVERY_MS = 4_133_404_800_000  # deliveryDate de perpétuo sem retirada marcada (2100)
+KLINES_PER_CALL = 1500
+FUNDING_PER_CALL = 1000
+KLINE_SCHEMA = {"open_time": pl.Int64} | {c: pl.Float64 for c in KLINE_COLS[1:]} | {
+    "close_time": pl.Int64
+}
+FUNDING_SCHEMA = {"time": pl.Int64, "rate": pl.Float64}
+
+
+class Getter(Protocol):
+    def get(self, path: str, params: dict[str, Any] | None = None) -> Any: ...
+
+
+class Rest:
+    """GET na API pública com novas tentativas e respeito ao limite de peso por minuto."""
+
+    def __init__(self, base_url: str, timeout: float = 15, max_weight: int = 1800):
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self.max_weight = max_weight  # a Binance corta em 2400 por minuto por IP
+        self.used_weight = 0
+
+    def get(self, path: str, params: dict[str, Any] | None = None, attempts: int = 5) -> Any:
+        url = f"{self.base_url}{path}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        for i in range(attempts):
+            try:
+                with urllib.request.urlopen(url, timeout=self.timeout) as resp:
+                    self.used_weight = int(resp.headers.get("X-MBX-USED-WEIGHT-1M") or 0)
+                    payload = json.load(resp)
+                if self.used_weight > self.max_weight:
+                    time.sleep(61 - time.time() % 60)  # espera o minuto virar
+                return payload
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (429, 418, 500, 502, 503, 504) or i == attempts - 1:
+                    raise
+                time.sleep(float(exc.headers.get("Retry-After") or 2**i))
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                if i == attempts - 1:
+                    raise
+                time.sleep(2**i)
+        raise AssertionError("inalcançável")
+
+
+@dataclass(frozen=True)
+class Market:
+    """O que a corretora diz agora: o que pode ser negociado e as regras de ordem."""
+
+    specs: dict[str, SymbolSpec]  # perpétuos em negociação
+    tradable: frozenset[str]  # USDT, em negociação e sem retirada marcada
+
+
+def parse_market(info: dict[str, Any]) -> Market:
+    tradable = frozenset(
+        s["symbol"]
+        for s in info["symbols"]
+        if s.get("contractType") == "PERPETUAL"
+        and s.get("status") == "TRADING"
+        and s.get("quoteAsset") == "USDT"
+        and int(s.get("deliveryDate", NO_DELIVERY_MS)) >= NO_DELIVERY_MS
+        and is_tradable_usdt_perp(s["symbol"])
+    )
+    return Market(parse_exchange_info(info), tradable)
+
+
+def fetch_market(rest: Getter) -> Market:
+    return parse_market(rest.get("/fapi/v1/exchangeInfo"))
+
+
+def server_time_ms(rest: Getter) -> int:
+    """Relógio da Binance. O serverTime do exchangeInfo vem de cache e pode estar horas atrás."""
+    return int(rest.get("/fapi/v1/time")["serverTime"])
+
+
+def top_by_volume(tickers: list[dict[str, Any]], allowed: frozenset[str], n: int) -> list[str]:
+    """Os `n` de maior volume financeiro em 24 h entre os permitidos."""
+    vols = [(float(t["quoteVolume"]), t["symbol"]) for t in tickers if t["symbol"] in allowed]
+    return [s for _, s in sorted(vols, reverse=True)[:n]]
+
+
+def fetch_klines(rest: Getter, symbol: str, start_ms: int, end_ms: int) -> pl.DataFrame:
+    """Barras de 1 h com abertura em [start_ms, end_ms]."""
+    rows: list[list[Any]] = []
+    cursor = start_ms
+    while cursor <= end_ms:
+        page = rest.get(
+            "/fapi/v1/klines",
+            {"symbol": symbol, "interval": "1h", "startTime": cursor, "endTime": end_ms,
+             "limit": KLINES_PER_CALL},
+        )  # fmt: skip
+        rows += page
+        if len(page) < KLINES_PER_CALL:
+            break
+        cursor = int(page[-1][0]) + HOUR_MS
+    frame = pl.DataFrame(
+        {
+            "open_time": [int(r[0]) for r in rows],
+            "open": [float(r[1]) for r in rows],
+            "close": [float(r[4]) for r in rows],
+            "quote_volume": [float(r[7]) for r in rows],
+            "taker_buy_quote_volume": [float(r[10]) for r in rows],
+            "close_time": [int(r[6]) for r in rows],
+        },
+        schema=KLINE_SCHEMA,
+    )
+    return frame.unique("open_time", keep="last").sort("open_time")
+
+
+def fetch_funding(rest: Getter, symbol: str, start_ms: int, end_ms: int) -> pl.DataFrame:
+    """Cobranças de funding em [start_ms, end_ms]: colunas `time` (ms) e `rate`."""
+    rows: list[dict[str, Any]] = []
+    cursor = start_ms
+    while cursor <= end_ms:
+        page = rest.get(
+            "/fapi/v1/fundingRate",
+            {"symbol": symbol, "startTime": cursor, "endTime": end_ms, "limit": FUNDING_PER_CALL},
+        )
+        rows += page
+        if len(page) < FUNDING_PER_CALL:
+            break
+        cursor = int(page[-1]["fundingTime"]) + 1
+    frame = pl.DataFrame(
+        {"time": [int(r["fundingTime"]) for r in rows],
+         "rate": [float(r["fundingRate"]) for r in rows]},
+        schema=FUNDING_SCHEMA,
+    )  # fmt: skip
+    return frame.unique("time", keep="last").sort("time")
+
+
+def close_open_bar(klines: pl.DataFrame, now_ms: int) -> pl.DataFrame:
+    """Na barra que ainda não fechou, só a abertura é conhecida."""
+    still_open = pl.col("close_time") >= now_ms
+    return klines.with_columns(
+        pl.when(still_open).then(None).otherwise(pl.col(c)).alias(c)
+        for c in ("close", "quote_volume", "taker_buy_quote_volume")
+    )
+
+
+def live_panel(
+    rest: Getter, symbols: Sequence[str], hours: int, now_ms: int, workers: int = 4
+) -> Panel:
+    """Painel das últimas `hours` horas até a hora corrente (inclusive, só com a abertura)."""
+    now_hour = np.datetime64(now_ms, "ms").astype("datetime64[h]")
+    grid = hour_grid(now_hour - np.timedelta64(hours - 1, "h"), now_hour + np.timedelta64(1, "h"))
+    start_ms, end_ms = int(grid[0].astype("int64")), int(grid[-1].astype("int64"))
+
+    def one(symbol: str) -> tuple[str, pl.DataFrame, pl.DataFrame]:
+        try:
+            k = close_open_bar(fetch_klines(rest, symbol, start_ms, end_ms), now_ms)
+            f = fetch_funding(rest, symbol, start_ms, now_ms)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400:  # 400: ativo que não existe mais na corretora
+                raise
+            k, f = pl.DataFrame(schema=KLINE_SCHEMA), pl.DataFrame(schema=FUNDING_SCHEMA)
+        return symbol, k, f
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(one, symbols))
+    klines = {s: k for s, k, _ in results}
+    funding = {s: f for s, _, f in results}
+    return panel_from_frames(grid, symbols, klines, funding)

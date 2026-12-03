@@ -191,6 +191,18 @@ Cada rodada tem a config em `configs/cripto/` e os resultados em `data/research/
 
 **Decisão (03/12/2026):** parar de prever a direção de um ativo só. O próximo passo é uma carteira de vários perpétuos: ordenar 20 a 30 ativos por sinal, comprar os melhores e vender os piores. A rede neural (fase 2) só entra depois que um baseline passar no critério.
 
+### Carteira de perpétuos
+
+O universo vem de `scripts/cripto/binance_universe.py`: 387 candidatos, inclusive 13 que saíram de negociação (LUNA, MATIC, RNDR...). Em cada rebalanceamento entram os 30 de maior volume financeiro nos 30 dias anteriores. A carteira fica com 5 ativos comprados e 5 vendidos, com pesos iguais. O custo é cobrado sobre o giro, e o funding é cobrado e recebido.
+
+| Rodada | O que testou | Resultado |
+|---|---|---|
+| 3 (03/12/2026) | 4 fatores com direção fixada antes, uma combinação deles e o LightGBM; rebalanceamento a cada 8 ou 24 h | Existe ganho antes do custo (funding, momentum de 30 dias, modelo), mas o giro consome quase tudo. Só passaram 2 combinações, ambas com custo otimista |
+| 4 (03/12/2026) | A rodada 3 com faixa de tolerância (entra entre os 5 melhores, só sai ao deixar os 10 melhores) e exposição para 20% de volatilidade; decide o custo de 0,07% por lado | Aprovadas: funding a cada 8 h (Sharpe 1,17), funding a cada 24 h (1,18) e momentum de 30 dias a cada 8 h (1,07). A combinação e o modelo não passaram |
+| Período reservado (jun–nov/2026, rodado uma vez) | As 3 aprovadas, sem mudança. Critério: líquido positivo e queda até 35% | As 3 passaram: +13%, +16% e +16% em 6 meses, com quedas de 10% a 16%. Mas sem os 5 melhores dias as 3 ficam negativas, e o lucro veio de outubro e novembro. A exposição caiu para cerca de 0,33 porque o mercado ficou mais volátil |
+
+**Leitura:** as 3 configurações não quebraram fora da amostra. Mas 6 meses e um lucro concentrado em poucos dias são evidência fraca. O período reservado já foi usado e não serve mais como teste independente. A próxima prova são os sinais ao vivo (fase 3), sem dinheiro.
+
 ## Em aberto
 
 - Formato do ativo no RTD (sufixo `_F_0`) e dos valores (separador decimal, data e hora): confirmar com `scripts/rtd_probe.py` com o Rico Trader aberto.

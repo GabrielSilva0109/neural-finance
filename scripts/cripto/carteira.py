@@ -71,6 +71,8 @@ class Research(BaseModel):
     combo: bool = True
     model: ModelCfg = ModelCfg()
     run_signals: list[str] | None = None  # None: todos (fatores, combo e modelo)
+    only: list[str] | None = None  # combinações "sinal@horas" a rodar (None: todas)
+    report_from: date | None = None  # mede só a partir desta data (a carteira roda antes)
     k_exit: int | None = None  # faixa de tolerância para sair da carteira
     target_vol: float | None = None  # volatilidade anual desejada (None: sem escala)
     vol_window_days: int = 30
@@ -163,7 +165,8 @@ def main() -> None:
     print(f"Universo médio por rebalanceamento: {mask_8h.sum(1).mean():.1f} ativos.")
 
     eval_from = np.datetime64(cfg.eval_start.isoformat(), "ms")
-    mid = eval_from + (np.datetime64(cfg.holdout_start.isoformat(), "ms") - eval_from) // 2
+    report_from = np.datetime64((cfg.report_from or cfg.eval_start).isoformat(), "ms")
+    mid = report_from + (np.datetime64(cfg.holdout_start.isoformat(), "ms") - report_from) // 2
     run = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     out = resolve(cfg.output) / "carteira" / f"{args.config}-{run}"
     out.mkdir(parents=True, exist_ok=True)
@@ -199,6 +202,8 @@ def main() -> None:
             "giro  expos.  bruto  funding  custo   2023    2024    2025    2026"
         )
         for name, sc in scores.items():
+            if cfg.only is not None and f"{name}@{horizon}" not in cfg.only:
+                continue
             for cost in cfg.costs:
                 periods = run_portfolio(
                     times[sel], sc[sel], mask_8h[sel], ret8[sel], fund8[sel], cfg.k,
@@ -207,6 +212,7 @@ def main() -> None:
                     vol_window=int(cfg.vol_window_days * 24 / horizon), prior_vol=cfg.prior_vol,
                 )  # fmt: skip
                 periods.write_parquet(out / f"{name}_h{horizon}_{cost.name}.parquet")
+                periods = periods.filter(pl.col("ts") >= report_from)
                 s = summarize(periods, per_year)
                 halves = (
                     float(periods.filter(pl.col("ts") < mid)["net"].sum()),

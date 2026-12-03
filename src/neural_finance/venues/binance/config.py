@@ -29,6 +29,7 @@ class CryptoConfig(BaseModel):
     data_root: Path
     symbols: list[str]
     rest_url: str
+    demo_rest_url: str = "https://demo-fapi.binance.com"  # conta demo (saldo virtual)
     ws_url: str
     history_url: str
     history: History

@@ -29,6 +29,7 @@ ACTIONS: dict[str, dict[str, str]] = {
         "carteira": "cripto/carteira.py",
         "sinais": "cripto/sinais.py",
         "acompanhamento": "cripto/acompanhamento.py",
+        "janela": "cripto/janela.py",
     },
 }
 

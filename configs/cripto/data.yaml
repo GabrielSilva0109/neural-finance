@@ -2,6 +2,7 @@
 data_root: data/raw
 symbols: [BTCUSDT, ETHUSDT]
 rest_url: https://fapi.binance.com
+demo_rest_url: https://demo-fapi.binance.com   # Demo Trading (saldo virtual); chave no .env
 ws_url: wss://fstream.binance.com          # conferir se a Binance mudar o endereço dos streams
 history_url: https://data.binance.vision/data/futures/um
 history:

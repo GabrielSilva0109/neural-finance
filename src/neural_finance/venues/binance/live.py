@@ -1,4 +1,7 @@
-"""Dados ao vivo pela API REST pública dos futuros da Binance (sem chave).
+"""Dados ao vivo pela API REST dos futuros da Binance.
+
+O mercado (barras, funding, preços) é público, sem chave. As posições de uma conta (o
+demo, por enquanto) usam chamadas assinadas com a chave do .env, só de leitura.
 
 Monta o mesmo painel do backtest (panel_from_frames) com as barras de 1 h e o funding
 mais recentes. A barra da hora corrente ainda não fechou: dela só a abertura é usada
@@ -7,12 +10,14 @@ mais recentes. A barra da hora corrente ainda não fechou: dela só a abertura �
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -51,9 +56,13 @@ class Rest:
         url = f"{self.base_url}{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
+        return self._fetch(lambda: urllib.request.Request(url), attempts)
+
+    def _fetch(self, make: Callable[[], urllib.request.Request], attempts: int) -> Any:
+        """`make` monta a requisição a cada tentativa (a assinatura leva a hora)."""
         for i in range(attempts):
             try:
-                with urllib.request.urlopen(url, timeout=self.timeout) as resp:
+                with urllib.request.urlopen(make(), timeout=self.timeout) as resp:
                     self.used_weight = int(resp.headers.get("X-MBX-USED-WEIGHT-1M") or 0)
                     payload = json.load(resp)
                 if self.used_weight > self.max_weight:
@@ -68,6 +77,69 @@ class Rest:
                     raise
                 time.sleep(2**i)
         raise AssertionError("inalcançável")
+
+
+class AccountError(RuntimeError):
+    """A Binance recusou a chamada da conta (chave errada, sem permissão, relógio...)."""
+
+
+def sign(secret: str, query: str) -> str:
+    """Assinatura HMAC SHA256 que a Binance pede nas chamadas de conta."""
+    return hmac.new(secret.encode(), query.encode(), hashlib.sha256).hexdigest()
+
+
+class SignedRest(Rest):
+    """Chamadas de uma conta (só leitura aqui). A chave vai no cabeçalho e o segredo só
+    assina: nenhum dos dois aparece em endereço, log ou mensagem de erro."""
+
+    def __init__(self, base_url: str, api_key: str, api_secret: str, timeout: float = 15):
+        super().__init__(base_url, timeout)
+        self._key = api_key
+        self._secret = api_secret
+        self._offset_ms = 0
+
+    def sync_clock(self) -> None:
+        self._offset_ms = server_time_ms(self) - int(time.time() * 1000)
+
+    def signed_get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        def make() -> urllib.request.Request:
+            ts = int(time.time() * 1000) + self._offset_ms
+            fields = {**(params or {}), "recvWindow": 10_000, "timestamp": ts}
+            query = urllib.parse.urlencode(fields)
+            url = f"{self.base_url}{path}?{query}&signature={sign(self._secret, query)}"
+            return urllib.request.Request(url, headers={"X-MBX-APIKEY": self._key})
+
+        try:
+            return self._fetch(make, attempts=3)
+        except urllib.error.HTTPError as exc:
+            try:
+                msg = json.load(exc).get("msg", "")
+            except (ValueError, AttributeError):
+                msg = ""
+            raise AccountError(f"a Binance recusou ({exc.code}): {msg or exc.reason}") from None
+
+
+def parse_positions(rows: list[dict[str, Any]]) -> dict[str, float]:
+    """Quantidade com sinal por ativo (vendido < 0). No modo hedge, soma os dois lados."""
+    out: dict[str, float] = {}
+    for r in rows:
+        amt = float(r["positionAmt"])
+        if amt:
+            out[r["symbol"]] = out.get(r["symbol"], 0.0) + amt
+    return {s: q for s, q in out.items() if q}
+
+
+def fetch_positions(account: SignedRest) -> dict[str, float]:
+    return parse_positions(account.signed_get("/fapi/v3/positionRisk"))
+
+
+def fetch_equity(account: SignedRest) -> float:
+    """Patrimônio da conta de futuros em USDT (saldo + resultado aberto)."""
+    return float(account.signed_get("/fapi/v3/account")["totalMarginBalance"])
+
+
+def fetch_prices(rest: Getter) -> dict[str, float]:
+    return {t["symbol"]: float(t["price"]) for t in rest.get("/fapi/v2/ticker/price")}
 
 
 @dataclass(frozen=True)

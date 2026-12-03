@@ -233,6 +233,11 @@ A coluna `mode` separa `paper` (sinal dado na hora) de `replay` (reconstrução 
 - Ativo com retirada marcada pela Binance, ou fora de negociação, não entra. O backtest não tinha como saber disso.
 - A hora vem de `/fapi/v1/time`. O `serverTime` do `exchangeInfo` vem de cache e estava 8 h atrasado.
 
+**Janela (`cripto janela`):** é uma janela do Windows sempre na frente, para usar ao lado do app da Binance.
+- **Decisões:** mostra a última decisão oficial de cada estratégia. Entre 22h, 06h e 14h a estratégia não muda, e só as quantidades acompanham o preço do momento. Se a decisão da hora faltar (por exemplo, com o computador dormindo na hora da tarefa), a janela toma a decisão com o mesmo `decide_now` da tarefa, respeitando a folga de 2 min.
+- **Conta demo:** com a chave do demo no `.env`, só de leitura, lê as posições e o patrimônio da conta. `plan_orders` calcula o que falta em cada ativo: comprar, vender, reduzir, fechar, ok, abaixo do mínimo ou "não existe no demo". O demo não tem todos os perpétuos novos (em 03/12/2026 faltavam MMT, BTW, PUMP, EVAA e PIEVERSE).
+- **Execução:** você executa no app. A janela não envia ordens.
+
 **Acompanhamento:** `cripto acompanhamento` soma o líquido dos períodos em papel de cada estratégia. Depois compara com a faixa do backtest: n × média ± 2 desvios × √n, por período, como está em `reference` no config.
 
 **Critério para terminar (fase 3):** pelo menos 4 semanas, até 31/12/2026, com três condições:

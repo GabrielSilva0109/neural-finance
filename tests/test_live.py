@@ -21,6 +21,7 @@ from neural_finance.live.carteira import (
     SignalsConfig,
     net_weights,
     next_run,
+    official_runs,
     run_strategy,
     slot_at,
 )
@@ -203,6 +204,19 @@ def test_first_paper_turnover_starts_flat(tmp_path):
     assert run.previous == []
 
 
+def test_official_runs_keep_the_last_decision_while_the_next_is_pending(tmp_path):
+    p, cfg = make_panel(), make_cfg(tmp_path)
+    now = START + timedelta(hours=ROW_01, minutes=2)
+    with Journal.open(cfg.journal) as journal:
+        first = run_strategy(journal, cfg, "fund8", Prepared.build(live_view(p, ROW_01),
+                             set(p.symbols)), now, "t")  # fmt: skip
+        later = now + timedelta(hours=8)  # 09 UTC: a nova decisão ainda não foi tomada
+        runs, pending, waiting = official_runs(journal, cfg, later)
+    assert pending == ["fund8"]
+    assert [r.ts for r in runs] == [first.ts]  # vale a de 01 UTC
+    assert "mom24" in waiting  # nunca decidiu e a hora dela já passou
+
+
 def test_net_weights_drop_cancelling_symbols():
     def h(symbol, weight):
         return Holding(symbol, None, None, weight, weight, 1.0)
@@ -265,3 +279,25 @@ def test_journal_scratch_and_rollback(tmp_path):
         assert j.held_symbols() == {"AUSDT"}
         assert j.history("x", ts + timedelta(hours=8)) == [0.02]
         assert j.history("x", ts) == []
+
+
+def test_journal_waits_while_another_process_holds_the_file():
+    import duckdb
+
+    from neural_finance.journal.store import _when_free
+
+    calls = []
+
+    def attempt():
+        calls.append(1)
+        if len(calls) < 3:
+            raise duckdb.IOException("arquivo em uso por outro processo")
+        return "aberto"
+
+    assert _when_free(attempt, wait_s=5, pause_s=0.01) == "aberto" and len(calls) == 3
+
+    def always_busy():
+        raise duckdb.IOException("arquivo em uso por outro processo")
+
+    with pytest.raises(duckdb.IOException):  # passou do prazo: desiste
+        _when_free(always_busy, wait_s=0.05, pause_s=0.01)

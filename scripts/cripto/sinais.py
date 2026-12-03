@@ -12,57 +12,29 @@ decisão no diário e mostra as posições e as ordens para você executar na Bi
 from __future__ import annotations
 
 import argparse
-import subprocess
+import math
 import time
 import traceback
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
-from neural_finance.config import PROJECT_ROOT, resolve
-from neural_finance.journal.store import Holding, Journal
+from neural_finance.config import git_version, resolve
+from neural_finance.journal.store import Journal
 from neural_finance.live.carteira import (
-    Prepared,
     Run,
     SignalsConfig,
+    consolidate,
+    decide_now,
     load_signals_config,
-    net_weights,
     next_run,
-    run_strategy,
-    slot_at,
 )
+from neural_finance.live.orders import min_capital, plan_orders
 from neural_finance.venues.binance.config import load_crypto_config
-from neural_finance.venues.binance.live import (
-    Market,
-    Rest,
-    fetch_market,
-    live_panel,
-    server_time_ms,
-    top_by_volume,
-)
+from neural_finance.venues.binance.live import Market, Rest, fetch_market, server_time_ms
 
 BRT = timedelta(hours=-3)  # Brasília, sem horário de verão
 FEATURE_LABELS = {"funding_72h": "funding 72h", "mom_720h": "retorno 30d"}
-
-
-def feature_text(feature: str, value: float | None) -> str:
-    if value is None:
-        return "-"
-    if feature.startswith("mom_"):  # log-retorno: mostra o retorno simples
-        return pct(float(np.expm1(value)), 1)
-    return pct(value, 3)
-
-
-def git_version() -> str:
-    def git(*args: str) -> str:
-        out = subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True)
-        return out.stdout.strip()
-
-    try:
-        head = git("rev-parse", "--short", "HEAD") or "?"
-        return head + ("+mod" if git("status", "--porcelain", "--untracked-files=no") else "")
-    except OSError:
-        return "?"
 
 
 def brt(ts: datetime, fmt: str = "%d/%m %H:%M") -> str:
@@ -71,6 +43,14 @@ def brt(ts: datetime, fmt: str = "%d/%m %H:%M") -> str:
 
 def pct(x: float | None, digits: int = 2) -> str:
     return "   n/d" if x is None or not np.isfinite(x) else f"{x * 100:+.{digits}f}%"
+
+
+def feature_text(feature: str, value: float | None) -> str:
+    if value is None:
+        return "-"
+    if feature.startswith("mom_"):  # log-retorno: mostra o retorno simples
+        return pct(float(np.expm1(value)), 1)
+    return pct(value, 3)
 
 
 def change_status(was: float, now: float) -> str:
@@ -122,55 +102,33 @@ def show_run(r: Run, cfg: SignalsConfig, now: datetime) -> None:
         print(f"   ! {w}")
 
 
-def combined_weights(
-    runs: list[Run], alloc: dict[str, float], min_share: float
-) -> tuple[dict[str, float], dict[str, float], set[str]]:
-    """(alvo, antes, anulados) por ativo, somando as estratégias com o peso de cada uma."""
-    current = max(r.ts for r in runs)  # rebalanceamento desta execução
-    books_now, books_before = [], []
-    for r in runs:
-        a = alloc.get(r.strategy, 0.0)
-        # estratégia que não rebalanceia agora (ex.: a de 24 h às 09 UTC) só mantém
-        prev: list[Holding] = r.previous if r.ts == current else r.holdings
-        books_now.append((a, r.holdings))
-        books_before.append((a, prev))
-    target, cancelled = net_weights(books_now, min_share)
-    before, _ = net_weights(books_before, min_share)  # o que se anulava antes não foi operado
-    return target, before, cancelled
-
-
 def consolidated(
     runs: list[Run], cfg: SignalsConfig, capital: float, market: Market, price: dict[str, float]
 ) -> None:
-    target, before, cancelled = combined_weights(runs, cfg.allocation, cfg.net_min_share)
-    symbols = sorted(set(target) | set(before), key=lambda s: -abs(target.get(s, 0.0)))
+    """Ordens para sair da recomendação anterior e chegar na atual (quem seguiu à risca)."""
+    target, before, cancelled = consolidate(runs, cfg.allocation, cfg.net_min_share)
+    held = {}
+    for s, w in before.items():
+        spec, px = market.specs.get(s), price.get(s)
+        if w and spec is not None and px:
+            held[s] = math.copysign(float(spec.floor_qty(abs(w) * capital / px)), w)
+    lines = plan_orders(target, capital, price, market.specs, held)
     split = " · ".join(f"{k} {v * 100:.0f}%" for k, v in cfg.allocation.items())
     print(f"\n== Ordens consolidadas · capital {capital:,.0f} USDT · {split}")
-    print("   ativo              alvo USDT   quantidade alvo     mudança USDT   preço")
-    small, need = 0, 0.0
-    for s in symbols:
-        w, w0 = target.get(s, 0.0), before.get(s, 0.0)
-        if w == 0 and w0 == 0:
+    print("   ativo              alvo USDT   quantidade alvo         ordem   ordem USDT  situação")
+    for x in lines:
+        if x.status == "sem par":
+            print(f"   {x.symbol:<16} {x.target_usdt:>+11.2f}   fora de negociação: zerar")
             continue
-        spec, px = market.specs.get(s), price.get(s, float("nan"))
-        notional, change = w * capital, (w - w0) * capital
-        if spec is None or not np.isfinite(px):
-            print(f"   {s:<16} {notional:>+11.2f}   fora de negociação: zerar pela Binance")
-            continue
-        qty = spec.floor_qty(abs(notional) / px)
-        below = w != 0 and not spec.is_valid_order(px, qty)
-        small += below
-        if w != 0:
-            need = max(need, float(spec.min_notional) / abs(w) * 1.05)
-        signed = -qty if w < 0 and qty else qty
-        move = "mantém" if np.isclose(change, 0, atol=1e-9) else f"{change:>+12.2f}"
-        print(f"   {s:<16} {notional:>+11.2f}   {str(signed):>15}   {move:>14}  {px:>10.6g}"
-              + ("  < mínimo" if below else ""))  # fmt: skip
+        status = "mantém" if x.status == "ok" else x.status
+        print(f"   {x.symbol:<16} {x.target_usdt:>+11.2f}   {x.target_qty:>15g}   "
+              f"{x.order_qty:>+11g}  {x.order_usdt:>+11.2f}  {status}")  # fmt: skip
     if cancelled:
         print(f"   Não operar, as estratégias se anulam: {', '.join(sorted(cancelled))}")
+    small = sum(x.status == "abaixo do mínimo" for x in lines)
     if small:
-        print(f"   ! {small} posição(ões) abaixo do valor mínimo de ordem da Binance. "
-              f"Capital para todas passarem: ~{need:,.0f} USDT.")  # fmt: skip
+        print(f"   ! {small} posição(ões) abaixo do valor mínimo de ordem da Binance. Capital "
+              f"para todas passarem: ~{min_capital(target, market.specs):,.0f} USDT.")  # fmt: skip
     print("   Quantidades no preço de abertura da hora; confira o preço na hora de executar.")
 
 
@@ -187,42 +145,26 @@ def run_once(cfg: SignalsConfig, simulate: bool, redo: bool, capital: float) -> 
 
     path = resolve(cfg.journal)
     with Journal.open(path, scratch=simulate) as journal:
-        held = journal.held_symbols()
-        top = top_by_volume(rest.get("/fapi/v1/ticker/24hr"), market.tradable, cfg.prefilter_top)
-        extra = sorted(held - set(top))
-        symbols = top + extra
-        panel = live_panel(rest, symbols, cfg.panel_days * 24, now_ms)
-        prep = Prepared.build(panel, market.tradable)
-        opened = int(np.isfinite(panel.open[-1]).sum())
-
+        done = decide_now(cfg, journal, rest, market, now_ms, git, redo)
+        panel = done.panel
         print(f"Sinais da carteira · {brt(now, '%d/%m/%Y %H:%M')} Brasília "
               f"({now:%H:%M} UTC) · código {git}" + (" · SIMULAÇÃO, nada gravado" if simulate
               else ""))  # fmt: skip
-        print(f"Painel: {panel.shape[0]:,} h × {len(symbols)} ativos ({len(top)} mais negociados"
-              f" + {len(extra)} em carteira); {opened} com a barra da hora aberta; "
+        print(f"Painel: {panel.shape[0]:,} h × {len(panel.symbols)} ativos ({done.n_top} mais "
+              f"negociados + {done.n_extra} em carteira); "
+              f"{int(np.isfinite(panel.open[-1]).sum())} com a barra da hora aberta; "
               f"relógio local {skew:+.1f} s; {time.monotonic() - t0:.0f} s.")  # fmt: skip
-
-        runs, waiting = [], []
-        for name, s in cfg.strategies.items():
-            with journal.transaction():
-                if redo:
-                    journal.delete_from(name, slot_at(now, s.horizon_h, cfg.rebalance_hour))
-                run = run_strategy(journal, cfg, name, prep, now, git)
-            if run is None:
-                start = slot_at(now, s.horizon_h, cfg.rebalance_hour) + timedelta(hours=s.horizon_h)
-                waiting.append(f"{name} começa no rebalanceamento de {brt(start)} Brasília")
-            else:
-                runs.append(run)
         if abs(skew) > 60:
             print(f"! O relógio do computador está {skew:+.0f} s diferente do da Binance "
                   "(os horários acima seguem a Binance).")  # fmt: skip
-        for r in runs:
+        for r in done.runs:
             show_run(r, cfg, now)
-        for w in waiting:
-            print(f"\n== {w} (o registro em papel só começa numa decisão tomada na hora).")
-        if runs:
+        for name, start in done.waiting.items():
+            print(f"\n== {name} começa no rebalanceamento de {brt(start)} Brasília "
+                  "(o registro em papel só começa numa decisão tomada na hora).")  # fmt: skip
+        if done.runs:
             price = {sym: float(panel.open[-1, j]) for j, sym in enumerate(panel.symbols)}
-            consolidated(runs, cfg, capital, market, price)
+            consolidated(done.runs, cfg, capital, market, price)
     if simulate:
         print("\nSimulação: o diário não foi alterado.")
     else:

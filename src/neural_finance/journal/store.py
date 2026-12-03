@@ -11,9 +11,12 @@ acompanhamento.
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 import duckdb
 import polars as pl
@@ -81,20 +84,40 @@ class Holding:
     ref_price: float
 
 
+T = TypeVar("T")
+
+
+def _when_free(attempt: Callable[[], T], wait_s: float, pause_s: float = 0.5) -> T:
+    """Repete enquanto o arquivo estiver travado por outro processo."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            return attempt()
+        except duckdb.IOException:
+            if time.monotonic() + pause_s > deadline:
+                raise
+            time.sleep(pause_s)
+
+
 class Journal:
     def __init__(self, con: duckdb.DuckDBPyConnection):
         self.con = con
         self.con.execute(SCHEMA)
 
     @classmethod
-    def open(cls, path: Path, scratch: bool = False) -> Journal:
-        """scratch: cópia em memória (para simular sem gravar nada no arquivo)."""
+    def open(cls, path: Path, scratch: bool = False, wait_s: float = 120) -> Journal:
+        """scratch: cópia em memória (para simular sem gravar nada no arquivo).
+
+        O DuckDB deixa um processo por vez no arquivo. Se outro estiver com ele (a janela,
+        a tarefa agendada), espera até wait_s segundos antes de desistir.
+        """
         if not scratch:
             path.parent.mkdir(parents=True, exist_ok=True)
-            return cls(duckdb.connect(str(path)))
+            return cls(_when_free(lambda: duckdb.connect(str(path)), wait_s))
         journal = cls(duckdb.connect(":memory:"))
         if path.exists():
-            journal.con.execute(f"ATTACH '{path.as_posix()}' AS src (READ_ONLY)")
+            attach = f"ATTACH '{path.as_posix()}' AS src (READ_ONLY)"
+            _when_free(lambda: journal.con.execute(attach), wait_s)
             for table in ("decisions", "positions", "outcomes"):
                 journal.con.execute(f"INSERT INTO {table} SELECT * FROM src.{table}")
             journal.con.execute("DETACH src")

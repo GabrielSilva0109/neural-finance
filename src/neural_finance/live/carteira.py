@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +41,7 @@ from neural_finance.features.cross_section import (
     forward_returns,
 )
 from neural_finance.journal.store import Decision, Holding, Journal
+from neural_finance.venues.binance.live import Getter, Market, live_panel, top_by_volume
 from neural_finance.venues.binance.panel import Panel
 
 
@@ -200,6 +201,115 @@ def _vector(holdings: list[Holding], col: dict[str, int], n: int, attr: str) -> 
     return v
 
 
+def existing_run(journal: Journal, cfg: SignalsConfig, name: str, now: datetime) -> Run | None:
+    """A decisão oficial da hora para a estratégia, se já estiver no diário."""
+    tau = slot_at(now, cfg.strategies[name].horizon_h, cfg.rebalance_hour)
+    decision = journal.decision(name, tau)
+    if decision is None:
+        return None
+    last_paper = journal.last_decision(name, tau, mode="paper")
+    previous = journal.holdings(name, last_paper.ts) if last_paper else []
+    return Run(name, tau, False, decision, journal.holdings(name, tau), previous)
+
+
+def needs_decision(journal: Journal, cfg: SignalsConfig, name: str, now: datetime) -> bool:
+    """Falta a decisão da hora e ela pode ser tomada agora.
+
+    A primeira decisão em papel de uma estratégia só sai na hora (até
+    `late_warning_minutes` depois do rebalanceamento); as seguintes saem mesmo atrasadas.
+    """
+    tau = slot_at(now, cfg.strategies[name].horizon_h, cfg.rebalance_hour)
+    if journal.decision(name, tau) is not None:
+        return False
+    started = journal.last_decision(name, tau, mode="paper") is not None
+    return started or now - tau <= timedelta(minutes=cfg.late_warning_minutes)
+
+
+def starts_at(cfg: SignalsConfig, name: str, now: datetime) -> datetime:
+    """Próximo rebalanceamento da estratégia (quando uma que ainda não começou começa)."""
+    h = cfg.strategies[name].horizon_h
+    return slot_at(now, h, cfg.rebalance_hour) + timedelta(hours=h)
+
+
+def consolidate(
+    runs: list[Run], allocation: dict[str, float], min_share: float
+) -> tuple[dict[str, float], dict[str, float], set[str]]:
+    """(alvo, antes, anulados): peso por ativo somando as estratégias.
+
+    `antes` é a carteira consolidada antes do rebalanceamento desta execução: a
+    estratégia que não rebalanceia agora (ex.: a de 24 h às 09 UTC) só mantém.
+    """
+    current = max(r.ts for r in runs)
+    now_books = [(allocation.get(r.strategy, 0.0), r.holdings) for r in runs]
+    before_books = [
+        (allocation.get(r.strategy, 0.0), r.previous if r.ts == current else r.holdings)
+        for r in runs
+    ]
+    target, cancelled = net_weights(now_books, min_share)
+    before, _ = net_weights(before_books, min_share)  # o que se anulava antes não foi operado
+    return target, before, cancelled
+
+
+@dataclass
+class Decided:
+    runs: list[Run]
+    waiting: dict[str, datetime]  # estratégia que ainda não começou → quando começa
+    panel: Panel
+    n_top: int  # ativos entre os mais negociados
+    n_extra: int  # ativos que só entraram por estarem em carteira
+
+
+def decide_now(
+    cfg: SignalsConfig,
+    journal: Journal,
+    rest: Getter,
+    market: Market,
+    now_ms: int,
+    git: str,
+    redo: bool = False,
+) -> Decided:
+    """Baixa o painel e toma (ou lê) a decisão oficial da hora de cada estratégia."""
+    now = datetime.fromtimestamp(now_ms / 1000, UTC).replace(tzinfo=None)
+    top = top_by_volume(rest.get("/fapi/v1/ticker/24hr"), market.tradable, cfg.prefilter_top)
+    extra = sorted(journal.held_symbols() - set(top))
+    panel = live_panel(rest, top + extra, cfg.panel_days * 24, now_ms)
+    prep = Prepared.build(panel, market.tradable)
+    runs, waiting = [], {}
+    for name, s in cfg.strategies.items():
+        with journal.transaction():
+            if redo:
+                journal.delete_from(name, slot_at(now, s.horizon_h, cfg.rebalance_hour))
+            run = run_strategy(journal, cfg, name, prep, now, git)
+        if run is None:
+            waiting[name] = starts_at(cfg, name, now)
+        else:
+            runs.append(run)
+    return Decided(runs, waiting, panel, len(top), len(extra))
+
+
+def official_runs(
+    journal: Journal, cfg: SignalsConfig, now: datetime
+) -> tuple[list[Run], list[str], dict[str, datetime]]:
+    """Só lê o diário: (decisão em papel mais recente de cada estratégia, estratégias com a
+    decisão da hora pendente, estratégias que ainda não começaram → quando começam).
+
+    Enquanto a decisão da hora está pendente, vale a anterior: é a carteira que está de pé.
+    """
+    runs, pending, waiting = [], [], {}
+    for name in cfg.strategies:
+        if needs_decision(journal, cfg, name, now):
+            pending.append(name)
+        last = journal.last_decision(name, now + timedelta(seconds=1), mode="paper")
+        if last is None:
+            if name not in pending:
+                waiting[name] = starts_at(cfg, name, now)
+            continue
+        before = journal.last_decision(name, last.ts, mode="paper")
+        previous = journal.holdings(name, before.ts) if before else []
+        runs.append(Run(name, last.ts, False, last, journal.holdings(name, last.ts), previous))
+    return runs, pending, waiting
+
+
 def run_strategy(
     journal: Journal,
     cfg: SignalsConfig,
@@ -209,17 +319,16 @@ def run_strategy(
     git: str,
 ) -> Run | None:
     """None: a estratégia ainda não começou e o rebalanceamento da hora já passou."""
+    existing = existing_run(journal, cfg, name, now)
+    if existing is not None:
+        return existing
+    if not needs_decision(journal, cfg, name, now):
+        return None  # o registro em papel começa num rebalanceamento em que dava para agir
     s = cfg.strategies[name]
     h = s.horizon_h
     tau = slot_at(now, h, cfg.rebalance_hour)
     last_paper = journal.last_decision(name, tau, mode="paper")
     previous = journal.holdings(name, last_paper.ts) if last_paper else []
-
-    existing = journal.decision(name, tau)
-    if existing is not None:
-        return Run(name, tau, False, existing, journal.holdings(name, tau), previous)
-    if last_paper is None and now - tau > timedelta(minutes=cfg.late_warning_minutes):
-        return None  # o registro em papel começa num rebalanceamento em que dava para agir
 
     p = prep.panel
     n = len(p.symbols)

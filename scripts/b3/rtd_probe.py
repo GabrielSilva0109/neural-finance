@@ -12,8 +12,8 @@ import time
 from collections import Counter
 from datetime import date
 
-from neural_finance.ingest.rtd import FIELDS, RtdClient
-from neural_finance.market import active_contract
+from neural_finance.venues.b3 import active_contract
+from neural_finance.venues.b3.rtd import FIELDS, RtdClient
 
 
 def listen(rtd: RtdClient, seconds: float) -> tuple[dict[int, object], Counter[int]]:

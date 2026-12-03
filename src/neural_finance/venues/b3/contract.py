@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from neural_finance.market.calendar import NO_CLOSURES, add_trading_days, is_trading_day
+from neural_finance.venues.b3.calendar import NO_CLOSURES, add_trading_days, is_trading_day
 
 MONTH_CODES: dict[int, str] = {2: "G", 4: "J", 6: "M", 8: "Q", 10: "V", 12: "Z"}
 _CODE_MONTHS = {letter: month for month, letter in MONTH_CODES.items()}

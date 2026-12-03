@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from neural_finance.market.contract import (
+from neural_finance.venues.b3.contract import (
     WIN,
     active_contract,
     contract_code,

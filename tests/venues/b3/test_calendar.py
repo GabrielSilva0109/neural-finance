@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from neural_finance.market.calendar import add_trading_days, easter_sunday, is_trading_day
+from neural_finance.venues.b3.calendar import add_trading_days, easter_sunday, is_trading_day
 
 
 @pytest.mark.parametrize(

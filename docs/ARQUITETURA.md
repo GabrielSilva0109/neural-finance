@@ -14,6 +14,43 @@ Rede neural para day trade do mini-índice (WIN) na B3. Este documento registra 
 | Stack | Python 3.11, uv, Polars, DuckDB, Parquet, LightGBM, PyTorch (CUDA 12.8), pydantic, MLflow local, pytest, ruff |
 | Máquina | RTX 4070 12 GB, Ryzen 7 5700X3D, 32 GB RAM. Sobra para os modelos que fazem sentido aqui |
 
+## Segundo mercado: cripto na Binance (decidido em 03/12/2026)
+
+O sistema passa a ter dois mercados independentes. Ao iniciar, você escolhe um: `--mercado b3` ou `--mercado cripto`. A parte da B3 descrita no resto deste documento não muda.
+
+| Tema | B3 | Cripto |
+|---|---|---|
+| Ativos | WIN | Futuros perpétuos USDT-M da Binance: BTCUSDT, ETHUSDT e outros, com a lista em config |
+| Dados ao vivo | RTD do Rico Trader | WebSocket público da Binance: negócios agregados, livro, funding e mark price. Não exige chave |
+| Histórico | Gravado dia a dia | Baixado de data.binance.vision (oficial, anos de dados), mais a gravação ao vivo |
+| Ordens | Você executa no Rico Trader | Você executa na Binance. O sistema só dá o sinal |
+| Horário | Pregão, com zeragem no fim do dia | 24 h por dia, 7 dias por semana. Sem zeragem diária; risco por janela de 24 h |
+| Custo no backtest | Emolumentos, corretagem e 1 tick | Taxa taker e maker, funding a cada 8 h e slippage |
+| Horizonte | Minutos | A definir pelo backtest. Taxas maiores devem empurrar para 15 min a algumas horas |
+
+O que muda só na parte de cripto:
+- **Alavancagem:** o sinal informa entrada, stop, alvo e tamanho sugerido. O risco calcula a distância até o preço de liquidação e veta o sinal se o stop estiver perto demais dela. A alavancagem máxima fica em `configs/`.
+- **Funding** entra no custo das posições que atravessam um horário de cobrança e também é usado como feature.
+- **Chave da API:** os sinais não precisam de chave. Se um dia for preciso ler a conta, a chave fica só no `.env`, só com permissão de leitura e presa ao IP.
+
+Pendências:
+- Confirmar se a Binance libera futuros para residentes no Brasil.
+- Verificar a tributação com um contador.
+
+Estrutura: cada mercado tem sua própria pasta de coleta e de especificação. O que é comum a todos fica em um só lugar: barras, features, rótulos, treino, backtest, risco, diário e memória.
+
+```
+src/neural_finance/
+├── venues/
+│   ├── b3/        # market/ e ingest/ atuais (calendário, WIN, RTD)
+│   └── binance/   # specs dos pares (exchangeInfo), WebSocket, download do histórico
+├── bars/ features/ labels/ models/ training/ backtest/ risk/ journal/ live/   # comuns
+configs/b3/  configs/cripto/
+data/raw/rtd/WIN/   data/raw/binance/um/BTCUSDT/
+```
+
+Os modelos, o diário e as lições ficam separados por mercado: nada que se aprende no WIN vale automaticamente para BTC.
+
 ## Regras que não podem escorregar
 
 1. **Nada olha o futuro.** A feature no instante t usa só dados até t. Cada feature tem um teste que altera os dados depois de t e confere que o valor em t não muda.

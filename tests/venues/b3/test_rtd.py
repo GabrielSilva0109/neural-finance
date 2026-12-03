@@ -1,4 +1,4 @@
-from neural_finance.ingest.rtd import FIELDS, pairs_from_refresh, topic
+from neural_finance.venues.b3.rtd import FIELDS, pairs_from_refresh, topic
 
 
 def test_topic_for_futures_and_stocks():
@@ -25,7 +25,7 @@ def test_fields_cover_what_the_bars_need():
 
 
 def test_should_refresh_only_on_notice_or_timeout():
-    from neural_finance.ingest.rtd import FORCED_REFRESH_SECONDS, should_refresh
+    from neural_finance.venues.b3.rtd import FORCED_REFRESH_SECONDS, should_refresh
 
     assert should_refresh(True, 0.0)
     assert not should_refresh(False, 0.1)
@@ -33,7 +33,7 @@ def test_should_refresh_only_on_notice_or_timeout():
 
 
 def test_is_rtd_error():
-    from neural_finance.ingest.rtd import is_rtd_error
+    from neural_finance.venues.b3.rtd import is_rtd_error
 
     for bad in ["#N/A", "#VALOR!", "Aguardando dados", "", "  "]:
         assert is_rtd_error(bad), bad
@@ -42,7 +42,7 @@ def test_is_rtd_error():
 
 
 def test_data_config_loads():
-    from neural_finance.config import load_data_config
+    from neural_finance.venues.b3.config import load_data_config
 
     cfg = load_data_config()
     assert cfg.session.start < cfg.session.end

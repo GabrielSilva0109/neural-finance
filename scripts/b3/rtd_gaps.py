@@ -12,9 +12,9 @@ from datetime import date, timedelta
 
 import polars as pl
 
-from neural_finance.config import load_data_config
-from neural_finance.ingest.recorder import B3_TZ, day_folder, find_gaps
-from neural_finance.market.calendar import is_trading_day
+from neural_finance.venues.b3.calendar import is_trading_day
+from neural_finance.venues.b3.config import load_data_config
+from neural_finance.venues.b3.recorder import B3_TZ, day_folder, find_gaps
 
 
 def main() -> None:

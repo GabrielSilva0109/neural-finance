@@ -1,0 +1,15 @@
+# Futuros perpétuos USDT-M da Binance. Dados públicos: nenhuma chave de API.
+data_root: data/raw
+symbols: [BTCUSDT, ETHUSDT]
+rest_url: https://fapi.binance.com
+ws_url: wss://fstream.binance.com          # conferir se a Binance mudar o endereço dos streams
+history_url: https://data.binance.vision/data/futures/um
+history:
+  start: "2022-01-01"                      # primeiro dia baixado
+  kinds: [aggTrades, klines_1m, fundingRate]
+recording:
+  flush_seconds: 30
+  status_seconds: 60
+  reconnect_seconds: 5
+gaps:
+  max_silence_seconds: 10                  # mercado 24h: silêncio maior que isso é buraco

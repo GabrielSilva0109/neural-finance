@@ -1,7 +1,7 @@
-"""Mercado: calendário da B3, especificação do WIN, vencimentos e rolagem."""
+"""B3: calendário, especificação do WIN, vencimentos e rolagem, cliente RTD e gravador."""
 
-from neural_finance.market.calendar import add_trading_days, b3_holidays, is_trading_day
-from neural_finance.market.contract import (
+from neural_finance.venues.b3.calendar import add_trading_days, b3_holidays, is_trading_day
+from neural_finance.venues.b3.contract import (
     WIN,
     ContractSpec,
     active_contract,

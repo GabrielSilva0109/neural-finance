@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 
-from neural_finance.ingest.rtd import is_rtd_error
+from neural_finance.venues.b3.rtd import is_rtd_error
 
 B3_TZ = ZoneInfo("America/Sao_Paulo")
 

@@ -5,7 +5,7 @@ Abra o Rico Trader, faça login e rode (Ctrl+C para parar):
     uv run python scripts/rtd_record.py --simbolo WINZ26 --ate 18:30
 
 Se o Rico Trader fechar ou a conexão cair, salva o que tem, registra a queda em
-events.jsonl e tenta de novo a cada `recording.reconnect_seconds` (configs/data.yaml).
+events.jsonl e tenta de novo a cada `recording.reconnect_seconds` (configs/b3/data.yaml).
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ import argparse
 import time
 from datetime import UTC, date, datetime
 
-from neural_finance.config import load_data_config
-from neural_finance.ingest.recorder import B3_TZ, EventLog, SnapshotRecorder
-from neural_finance.ingest.rtd import FIELDS, RtdClient
-from neural_finance.market import active_contract
+from neural_finance.venues.b3 import active_contract
+from neural_finance.venues.b3.config import load_data_config
+from neural_finance.venues.b3.recorder import B3_TZ, EventLog, SnapshotRecorder
+from neural_finance.venues.b3.rtd import FIELDS, RtdClient
 
 
 def now_utc() -> datetime:

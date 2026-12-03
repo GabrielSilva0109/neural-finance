@@ -3,7 +3,7 @@ from datetime import UTC, datetime, time
 import polars as pl
 import pytest
 
-from neural_finance.ingest.recorder import B3_TZ, EventLog, SnapshotRecorder, find_gaps
+from neural_finance.venues.b3.recorder import B3_TZ, EventLog, SnapshotRecorder, find_gaps
 
 FIELDS = ["ULT", "NEG", "OCP"]
 

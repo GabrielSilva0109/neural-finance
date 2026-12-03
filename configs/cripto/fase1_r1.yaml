@@ -1,0 +1,26 @@
+# Rodada 1 (03/12/2026): só features de preço de curto prazo. Resultado: bruto de 0 a 5 bps,
+# negativo depois do custo em todas as combinações.
+symbol: BTCUSDT
+
+# Cada horizonte é testado separadamente. Barreira = max(k * vol_60 * sqrt(minutos), min_width).
+horizons:
+  - {minutes: 15, k: 1.0}
+  - {minutes: 60, k: 1.0}
+  - {minutes: 240, k: 1.0}
+min_width: 0.003            # 0,30%: abaixo disso o custo de ida e volta (~0,12%) engole o alvo
+
+# Limiares de probabilidade para virar sinal. São vários de propósito: escolher o melhor
+# depois de ver o resultado é otimizar no teste. Comparar a faixa, não o melhor ponto.
+thresholds: [0.40, 0.45, 0.50, 0.55, 0.60]
+
+walk_forward:
+  first_test: "2023-01-01"  # primeiro mês testado (treina com os 12 anteriores)
+  train_months: 12
+  sample_every: 5           # treina com 1 barra a cada 5 min (rótulos vizinhos são quase iguais)
+
+holdout_start: "2026-06-01" # daqui em diante ninguém olha até o fim da pesquisa (regra 4)
+
+costs:
+  - {name: taker, fee: 0.0005, slippage: 0.0001}   # 12 bps ida e volta
+
+output: data/research/cripto

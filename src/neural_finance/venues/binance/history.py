@@ -28,8 +28,16 @@ COLUMNS = {
         "count", "taker_buy_volume", "taker_buy_quote_volume", "ignore",
     ],
     "fundingRate": ["calc_time", "funding_interval_hours", "last_funding_rate"],
+    # Posicionamento a cada 5 min: open interest, long/short dos grandes traders e de
+    # todas as contas, e razão compra/venda do volume agressor. Dias antigos têm vazios.
+    "metrics": [
+        "create_time", "symbol", "sum_open_interest", "sum_open_interest_value",
+        "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
+        "count_long_short_ratio", "sum_taker_long_short_vol_ratio",
+    ],
 }  # fmt: skip
 MONTHLY_ONLY = {"fundingRate"}
+TEXT_ONLY = {"metrics"}  # lido como texto; a conversão fica para quem carrega
 
 
 @dataclass(frozen=True)
@@ -66,7 +74,7 @@ def csv_to_frame(kind: str, data: bytes) -> pl.DataFrame:
         io.BytesIO(data),
         has_header=not data[:1].isdigit(),
         new_columns=COLUMNS[kind],
-        infer_schema_length=10_000,
+        infer_schema_length=0 if kind in TEXT_ONLY else 10_000,
     )
 
 

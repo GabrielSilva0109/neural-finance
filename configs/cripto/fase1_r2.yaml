@@ -1,0 +1,43 @@
+# Rodada 2 (03/12/2026). Grade fixada ANTES de rodar; não mudar depois de ver o resultado.
+# Hipótese: com movimentos maiores (alvo >= 1%), informação de posicionamento e do ETH,
+# o ganho bruto supera o custo.
+symbol: BTCUSDT
+cross_symbol: ETHUSDT
+
+# "base" repete as features da rodada 1; "completo" soma as novas. A diferença entre as
+# duas mostra se a informação nova ajuda.
+feature_variants:
+  base: [base]
+  completo: [base, long, metrics, cross, funding]
+
+# Barreira = max(k * vol_1440 * sqrt(minutos), min_width).
+vol_feature: vol_1440
+horizons:
+  - {minutes: 240, k: 1.0}
+  - {minutes: 720, k: 1.0}
+  - {minutes: 1440, k: 1.0}
+min_width: 0.01
+
+thresholds: [0.40, 0.45, 0.50, 0.55, 0.60]
+
+walk_forward:
+  first_test: "2023-01-01"
+  train_months: 12
+  sample_every: 5
+
+holdout_start: "2026-06-01"
+
+# Mesmos trades, três custos. "misto" e "maker" supõem entrada por ordem limitada sempre
+# executada na abertura, o que é otimista: a ordem limitada nem sempre é executada.
+costs:
+  - {name: taker, fee: 0.0005, slippage: 0.0001}    # 12 bps: entra e sai a mercado
+  - {name: misto, fee: 0.00035, slippage: 0.00005}  #  8 bps: entra com limitada, sai a mercado
+  - {name: maker, fee: 0.0002, slippage: 0.0}       #  4 bps: tudo com limitada
+
+criteria:
+  min_trades: 100
+  min_months_positive: 0.5
+  max_top5_share: 0.5
+  min_thresholds_passing: 3
+
+output: data/research/cripto

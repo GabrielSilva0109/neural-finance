@@ -133,6 +133,55 @@ def fetch_positions(account: SignedRest) -> dict[str, float]:
     return parse_positions(account.signed_get("/fapi/v3/positionRisk"))
 
 
+@dataclass(frozen=True)
+class PositionDetail:
+    """Uma posição aberta na conta, como a Binance mostra no app."""
+
+    side: str  # BOTH (modo de uma posição) ou LONG/SHORT (modo hedge)
+    qty: float  # com sinal (vendido < 0)
+    entry_price: float
+    break_even_price: float
+    mark_price: float
+    unrealized_pnl: float
+    liquidation_price: float
+    notional: float
+
+
+def parse_position_details(rows: list[dict[str, Any]]) -> list[PositionDetail]:
+    def f(r: dict[str, Any], key: str) -> float:
+        return float(r.get(key) or 0.0)
+
+    return [
+        PositionDetail(r.get("positionSide", "BOTH"), f(r, "positionAmt"), f(r, "entryPrice"),
+                       f(r, "breakEvenPrice"), f(r, "markPrice"), f(r, "unRealizedProfit"),
+                       f(r, "liquidationPrice"), f(r, "notional"))
+        for r in rows
+        if f(r, "positionAmt")
+    ]  # fmt: skip
+
+
+def fetch_position_details(account: SignedRest, symbol: str) -> list[PositionDetail]:
+    return parse_position_details(account.signed_get("/fapi/v3/positionRisk", {"symbol": symbol}))
+
+
+@dataclass(frozen=True)
+class FundingNow:
+    rate: float  # taxa da próxima cobrança, por intervalo (positiva: comprado paga vendido)
+    next_ms: int
+    mark_price: float
+
+
+def fetch_funding_now(rest: Getter, symbol: str) -> FundingNow:
+    r = rest.get("/fapi/v1/premiumIndex", {"symbol": symbol})
+    return FundingNow(float(r["lastFundingRate"]), int(r["nextFundingTime"]), float(r["markPrice"]))
+
+
+def fetch_funding_intervals(rest: Getter) -> dict[str, int]:
+    """Horas entre cobranças, só dos pares fora do padrão de 8 h."""
+    return {r["symbol"]: int(r["fundingIntervalHours"]) for r in rest.get("/fapi/v1/fundingInfo")
+            if r.get("fundingIntervalHours")}  # fmt: skip
+
+
 def fetch_equity(account: SignedRest) -> float:
     """Patrimônio da conta de futuros em USDT (saldo + resultado aberto)."""
     return float(account.signed_get("/fapi/v3/account")["totalMarginBalance"])

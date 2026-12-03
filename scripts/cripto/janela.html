@@ -1,0 +1,1525 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Carteira cripto | neural-finance</title>
+<style>
+/* ---------- tokens ---------- */
+:root {
+  --fonte: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --raio-sm: 10px; --raio: 16px; --raio-lg: 20px;
+  --dur-rapida: 160ms; --dur: 280ms;
+  --curva-saida: cubic-bezier(.22, 1, .36, 1); --curva-pop: cubic-bezier(.34, 1.56, .64, 1);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --fundo: #0b0e11; --superficie: #161a1e; --superficie-2: #1e2329; --superficie-3: #2b3139;
+  --borda: #2b3139; --borda-forte: #3c444f;
+  --texto: #eaecef; --texto-2: #b7bdc6; --texto-3: #8b94a3;
+  --marca: #f0b90b; --marca-forte: #f0b90b; --marca-texto: #181a20;
+  --anel: 0 0 0 3px rgba(240, 185, 11, .38);
+  --compra: #0ea371; --compra-texto: #2fbf8a; --compra-fundo: rgba(14, 163, 113, .15);
+  --venda: #f6465d; --venda-texto: #ff6b7f; --venda-fundo: rgba(246, 70, 93, .15);
+  --ajuste-texto: #ffab66; --ajuste-fundo: rgba(255, 155, 69, .15);
+  --neutro-fundo: rgba(132, 142, 156, .15);
+  --serie: #338ced; --serie-lavagem: rgba(51, 140, 237, .10); --grafico-grade: #2b3139;
+  --grafico-mudo: #4a515c; --grafico-faixa: rgba(51, 140, 237, .08);
+  --seg-trilho: #0b0e11; --seg-pilula: #2b3139;
+  --sombra-1: 0 1px 2px rgba(0, 0, 0, .35);
+  --sombra-flutua: 0 24px 56px -12px rgba(0, 0, 0, .7), 0 0 0 1px rgba(255, 255, 255, .04);
+  --vidro: rgba(11, 14, 17, .74); --veu: rgba(0, 0, 0, .5);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --fundo: #f3f4f6; --superficie: #ffffff; --superficie-2: #f8f9fa; --superficie-3: #eaecef;
+  --borda: #e6e8eb; --borda-forte: #d0d4d9;
+  --texto: #1e2329; --texto-2: #474d57; --texto-3: #6b7380;
+  --marca: #fcd535; --marca-forte: #a87b00; --marca-texto: #181a20;
+  --anel: 0 0 0 3px rgba(201, 148, 0, .35);
+  --compra: #03a66d; --compra-texto: #027a51; --compra-fundo: rgba(3, 166, 109, .11);
+  --venda: #cf304a; --venda-texto: #b8243c; --venda-fundo: rgba(207, 48, 74, .10);
+  --ajuste-texto: #a8560a; --ajuste-fundo: rgba(217, 115, 13, .11);
+  --neutro-fundo: rgba(112, 122, 138, .11);
+  --serie: #257de0; --serie-lavagem: rgba(37, 125, 224, .10); --grafico-grade: #eaecef;
+  --grafico-mudo: #c4c9d0; --grafico-faixa: rgba(37, 125, 224, .07);
+  --seg-trilho: #eaecef; --seg-pilula: #ffffff;
+  --sombra-1: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .04);
+  --sombra-flutua: 0 24px 56px -12px rgba(16, 24, 40, .28), 0 0 0 1px rgba(16, 24, 40, .05);
+  --vidro: rgba(243, 244, 246, .8); --veu: rgba(16, 24, 40, .28);
+}
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100dvh; background: var(--fundo); color: var(--texto);
+  font: 14px/1.45 var(--fonte); -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; }
+h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -.01em; }
+[hidden] { display: none !important; }
+:focus-visible { outline: none; box-shadow: var(--anel); }
+.num { font-variant-numeric: tabular-nums; }
+.sobe { color: var(--compra-texto); }
+.desce { color: var(--venda-texto); }
+.icone { display: inline-grid; place-items: center; flex: none; }
+.icone svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9;
+  stroke-linecap: round; stroke-linejoin: round; display: block; }
+.icone.mini svg { width: 14px; height: 14px; }
+.so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- topo ---------- */
+.topo {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px;
+  padding: 12px clamp(16px, 3vw, 28px);
+}
+.topo::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; background: var(--vidro);
+  backdrop-filter: blur(14px) saturate(1.4); border-bottom: 1px solid var(--borda);
+}
+.topo-marca { display: flex; align-items: center; gap: 12px; min-width: 0; margin-right: auto; }
+.logo { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
+  background: var(--marca); color: var(--marca-texto); flex: none; }
+.logo svg { width: 20px; height: 20px; stroke-width: 2.2; }
+h1 { font-size: 16px; }
+.topo-sub { margin: 0; font-size: 12px; color: var(--texto-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status {
+  display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 13px;
+  border-radius: 999px; background: var(--superficie); border: 1px solid var(--borda);
+  font-size: 12.5px; color: var(--texto-2); white-space: nowrap;
+}
+.status .ponto { width: 8px; height: 8px; border-radius: 50%; background: var(--texto-3); }
+.status[data-estado="vivo"] .ponto { background: var(--compra); animation: pulso 2.2s ease-out infinite; }
+.status[data-estado="carregando"] .ponto { background: var(--marca); }
+.status[data-estado="erro"] .ponto { background: var(--venda); }
+@keyframes pulso {
+  0% { box-shadow: 0 0 0 0 rgba(14, 163, 113, .55); }
+  70% { box-shadow: 0 0 0 7px rgba(14, 163, 113, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(14, 163, 113, 0); }
+}
+.topo-acoes { display: flex; gap: 8px; align-items: center; }
+.icone-botao {
+  width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--raio-sm);
+  border: 1px solid var(--borda); background: var(--superficie); color: var(--texto-2); cursor: pointer;
+  transition: border-color var(--dur-rapida), color var(--dur-rapida), transform var(--dur-rapida);
+}
+.icone-botao[aria-pressed="true"] { color: var(--marca-forte); border-color: color-mix(in srgb, var(--marca-forte) 45%, var(--borda)); }
+@media (hover: hover) { .icone-botao:hover { border-color: var(--borda-forte); color: var(--texto); } }
+.icone-botao:active, .botao:active, .copiar:active { transform: scale(.96); }
+.botao {
+  height: 40px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: var(--raio-sm); border: 1px solid transparent; font-weight: 600; cursor: pointer;
+  white-space: nowrap; transition: background var(--dur-rapida), border-color var(--dur-rapida), transform var(--dur-rapida), filter var(--dur-rapida);
+}
+.botao.primario { background: var(--marca); color: var(--marca-texto); }
+@media (hover: hover) { .botao.primario:hover { filter: brightness(1.06); } .botao.secundario:hover { border-color: var(--borda-forte); } }
+.botao.secundario { background: var(--superficie); border-color: var(--borda); color: var(--texto); }
+
+/* ---------- conteúdo ---------- */
+main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
+.resumo { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.kpi {
+  background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--raio);
+  padding: 16px 18px; display: grid; gap: 6px; align-content: start; box-shadow: var(--sombra-1); min-width: 0;
+}
+.kpi-rotulo { font-size: 12.5px; color: var(--texto-3); display: flex; align-items: center; gap: 7px; }
+.kpi-valor { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; }
+.kpi-valor small { font-size: 14px; font-weight: 600; color: var(--texto-2); letter-spacing: 0; }
+.kpi-sub { font-size: 12.5px; color: var(--texto-2); }
+.barra { height: 6px; border-radius: 999px; background: var(--superficie-3); overflow: hidden; margin-top: 4px; }
+.barra > span { display: block; height: 100%; width: 0; background: var(--marca); border-radius: inherit; transition: width 1s linear; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px;
+  background: var(--superficie-2); border: 1px solid var(--borda); font-size: 12px; color: var(--texto-2); white-space: nowrap;
+}
+.chip.apagado { color: var(--texto-3); border-style: dashed; }
+.chip-botao { cursor: pointer; height: 32px; font-size: 13px; transition: border-color var(--dur-rapida), color var(--dur-rapida), transform var(--dur-rapida); }
+@media (hover: hover) { .chip-botao:hover { border-color: var(--borda-forte); color: var(--texto); } }
+.chip-botao:active { transform: scale(.96); }
+
+.avisos { display: grid; gap: 8px; }
+.avisos:empty { display: none; }
+.aviso {
+  display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: var(--raio);
+  border: 1px solid var(--borda); background: var(--superficie);
+}
+.aviso > .icone { color: var(--serie); margin-top: 1px; }
+.aviso.erro { border-color: color-mix(in srgb, var(--venda) 40%, var(--borda)); background: var(--venda-fundo); }
+.aviso.erro > .icone { color: var(--venda-texto); }
+.aviso strong { display: block; font-weight: 600; }
+.aviso p { margin: 2px 0 0; color: var(--texto-2); font-size: 13px; }
+.aviso code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--superficie-3); }
+
+.card { background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--raio-lg); box-shadow: var(--sombra-1); min-width: 0; }
+.card-cabeca { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 16px 20px 10px; }
+.card-cabeca h2 { font-size: 15px; display: flex; align-items: center; gap: 10px; }
+.contador {
+  min-width: 24px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--marca);
+  color: var(--marca-texto); font-size: 12px; font-weight: 700; display: inline-grid; place-items: center;
+}
+.card-sub { margin: 0; font-size: 12.5px; color: var(--texto-3); display: flex; align-items: center; gap: 6px; }
+
+/* ---------- lista de ordens ---------- */
+.lista { padding: 0 8px 10px; }
+.linha {
+  --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) 92px minmax(150px, 1.25fr) 18px;
+  display: grid; grid-template-columns: var(--cols); align-items: center; gap: 12px;
+  padding: 10px 12px; border-radius: 12px; position: relative; min-width: 0;
+}
+.lista.com-conta .linha {
+  --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) 92px 96px minmax(140px, 1.1fr) 18px;
+}
+.col-conta { display: none; }
+.lista.com-conta .col-conta { display: block; }
+.linha-cabeca { font-size: 12px; color: var(--texto-3); padding-top: 2px; padding-bottom: 6px; }
+.linha-cabeca .dir, .c-valor, .c-preco, .c-peso, .c-conta { text-align: right; }
+.grupo { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.grupo .linha { transition: background var(--dur-rapida); }
+@media (hover: hover) { .grupo .linha:hover { background: var(--superficie-2); } .grupo .linha:hover .c-seta { color: var(--texto); transform: translateX(2px); } }
+.linha-abrir { all: unset; position: absolute; inset: 0; border-radius: 12px; cursor: pointer; }
+.linha-abrir:focus-visible { box-shadow: var(--anel); }
+.linha.apagada .moeda-nome, .linha.apagada .c-qtd strong { color: var(--texto-2); }
+.grupo-titulo { font-size: 12px; font-weight: 600; color: var(--texto-3); padding: 14px 12px 6px; letter-spacing: .02em; }
+.moeda { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.avatar {
+  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: var(--superficie-3); font-size: 11px; font-weight: 700; color: var(--texto-2); letter-spacing: -.02em;
+}
+.moeda-texto { display: grid; min-width: 0; }
+.moeda-nome { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moeda-par { font-size: 11.5px; color: var(--texto-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pilula {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 650; white-space: nowrap; background: var(--neutro-fundo); color: var(--texto-2);
+}
+.pilula.comprar { background: var(--compra-fundo); color: var(--compra-texto); }
+.pilula.vender { background: var(--venda-fundo); color: var(--venda-texto); }
+.pilula.ajuste { background: var(--ajuste-fundo); color: var(--ajuste-texto); }
+.pilula.apagado { color: var(--texto-3); }
+.qtd { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.qtd-texto { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qtd strong { font-size: 15px; font-weight: 650; }
+.unidade, .qtd-lado { font-size: 11.5px; color: var(--texto-3); }
+.copiar {
+  position: relative; z-index: 1; width: 30px; height: 30px; flex: none; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--borda); background: var(--superficie); display: grid; place-items: center; color: var(--texto-3);
+  transition: color var(--dur-rapida), border-color var(--dur-rapida), transform var(--dur-rapida);
+}
+.copiar .icone svg { width: 15px; height: 15px; }
+@media (hover: hover) { .copiar:hover { color: var(--texto); border-color: var(--borda-forte); } }
+.c-valor { display: grid; }
+.c-nota { font-size: 11.5px; color: var(--texto-3); }
+.preco { display: inline-block; border-radius: 6px; padding: 2px 6px; margin: -2px -6px; transition: background 900ms ease, color 900ms ease; }
+.preco.sobe { background: var(--compra-fundo); transition: none; }
+.preco.desce { background: var(--venda-fundo); transition: none; }
+.c-peso, .c-conta { color: var(--texto-2); }
+.porque { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px;
+  background: var(--superficie-2); border: 1px solid var(--borda); font-size: 11.5px; color: var(--texto-2); white-space: nowrap; }
+.tag-seta { font-size: 9px; }
+.tag-seta.compra { color: var(--compra-texto); }
+.tag-seta.venda { color: var(--venda-texto); }
+.c-seta { color: var(--texto-3); transition: color var(--dur-rapida), transform var(--dur-rapida); }
+.nada { margin: 0 12px 8px; padding: 12px 14px; border-radius: 12px; background: var(--compra-fundo); color: var(--compra-texto); font-weight: 600; display: flex; gap: 8px; align-items: center; }
+
+@media (max-width: 860px) {
+  .linha-cabeca { display: none; }
+  .grupo { gap: 8px; }
+  .grupo .linha, .lista.com-conta .grupo .linha {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "moeda acao" "qtd valor" "preco peso" "porque porque";
+    row-gap: 10px; padding: 14px; border: 1px solid var(--borda);
+  }
+  .lista.com-conta .grupo .linha { grid-template-areas: "moeda acao" "qtd valor" "preco peso" "conta conta" "porque porque"; }
+  .c-moeda { grid-area: moeda; } .c-acao { grid-area: acao; justify-self: end; }
+  .c-qtd { grid-area: qtd; } .c-valor { grid-area: valor; justify-self: end; }
+  .c-preco { grid-area: preco; text-align: left; } .c-peso { grid-area: peso; justify-self: end; }
+  .c-conta { grid-area: conta; text-align: left; } .c-porque { grid-area: porque; }
+  .c-seta { display: none; }
+  .c[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--texto-3); margin-bottom: 1px; }
+}
+
+.vazio { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 36px 20px 44px; }
+.vazio-icone { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: var(--superficie-2); color: var(--marca-forte); border: 1px solid var(--borda); }
+.vazio-icone svg { width: 26px; height: 26px; }
+.vazio h3 { font-size: 17px; }
+.vazio p { margin: 0; max-width: 460px; color: var(--texto-2); }
+
+.esqueleto { border-radius: 8px; background: linear-gradient(90deg, var(--superficie-2) 0%, var(--superficie-3) 50%, var(--superficie-2) 100%); background-size: 200% 100%; animation: brilho 1.3s ease-in-out infinite; }
+@keyframes brilho { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.esqueleto-linha { height: 44px; margin: 6px 12px; }
+
+.anulados { padding-bottom: 16px; }
+.anulados .chips { padding: 0 20px; gap: 8px; }
+.como-ler summary { cursor: pointer; list-style: none; padding: 15px 20px; display: flex; align-items: center; gap: 10px; font-weight: 600; border-radius: var(--raio-lg); }
+.como-ler summary::-webkit-details-marker { display: none; }
+.como-ler summary .icone { color: var(--texto-3); transition: transform var(--dur) var(--curva-saida); }
+.como-ler[open] summary .seta-abre { transform: rotate(90deg); }
+.como-ler ol { margin: 0; padding: 0 24px 18px 44px; color: var(--texto-2); display: grid; gap: 8px; }
+.como-ler b { color: var(--texto); font-weight: 600; }
+
+/* ---------- painel de detalhe ---------- */
+.veu { position: fixed; inset: 0; z-index: 40; background: var(--veu); opacity: 0; transition: opacity var(--dur) var(--curva-saida); }
+.veu.aberto { opacity: 1; }
+.detalhe {
+  position: fixed; z-index: 50; top: 0; right: 0; bottom: 0; width: min(620px, 94vw);
+  background: var(--superficie); border-left: 1px solid var(--borda); box-shadow: var(--sombra-flutua);
+  display: flex; flex-direction: column; transform: translateX(104%); transition: transform 340ms var(--curva-saida);
+}
+.detalhe.aberto { transform: none; }
+.detalhe-cabeca { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--borda); }
+.detalhe-cabeca .avatar { width: 40px; height: 40px; font-size: 13px; }
+.detalhe-cabeca h2 { font-size: 19px; }
+.detalhe-cabeca p { margin: 0; font-size: 12.5px; color: var(--texto-3); }
+.detalhe-cabeca .icone-botao { margin-left: auto; }
+.detalhe-corpo { overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 32px; display: grid; gap: 22px; align-content: start; flex: 1; }
+@media (max-width: 640px) {
+  .detalhe { top: auto; left: 0; width: auto; max-height: 92dvh; border-left: 0; border-top: 1px solid var(--borda); border-radius: 24px 24px 0 0; transform: translateY(104%); }
+  .detalhe::before { content: ""; width: 40px; height: 4px; border-radius: 999px; background: var(--borda-forte); margin: 8px auto 0; flex: none; }
+}
+.det-topo { display: grid; gap: 14px; }
+.det-preco { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.rotulo { font-size: 12.5px; color: var(--texto-3); width: 100%; }
+.det-preco-valor { font-size: 30px; font-weight: 650; letter-spacing: -.02em; border-radius: 8px; padding: 0 6px; margin: 0 -6px; transition: background 900ms ease; }
+.det-preco-valor.sobe { background: var(--compra-fundo); color: inherit; transition: none; }
+.det-preco-valor.desce { background: var(--venda-fundo); color: inherit; transition: none; }
+.variacao { font-size: 13px; font-weight: 600; }
+.det-acao { display: grid; gap: 8px; justify-items: start; padding: 16px; border-radius: var(--raio); border: 1px solid var(--borda); background: var(--superficie-2); }
+.det-acao.comprar { background: var(--compra-fundo); border-color: transparent; }
+.det-acao.vender { background: var(--venda-fundo); border-color: transparent; }
+.det-acao.ajuste { background: var(--ajuste-fundo); border-color: transparent; }
+.det-acao-qtd { font-size: 15px; color: var(--texto-2); }
+.det-acao-qtd strong { font-size: 26px; color: var(--texto); font-weight: 650; letter-spacing: -.02em; }
+.det-acao-sub { margin: 0; font-size: 13px; color: var(--texto-2); }
+.det-secao { display: grid; gap: 10px; }
+.det-secao > h3 { font-size: 12px; font-weight: 650; color: var(--texto-3); text-transform: uppercase; letter-spacing: .06em; }
+.det-cartao { background: var(--superficie-2); border: 1px solid var(--borda); border-radius: var(--raio); padding: 14px 16px; display: grid; gap: 12px; min-width: 0; }
+.det-cartao.destaque { border-color: color-mix(in srgb, var(--marca-forte) 35%, var(--borda)); }
+.det-cartao-cabeca { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
+.det-cartao-cabeca strong { font-size: 14.5px; }
+.det-cartao-hora { font-size: 12px; color: var(--texto-3); margin-left: auto; }
+.texto { margin: 0; color: var(--texto-2); font-size: 13.5px; }
+.texto.forte { color: var(--texto); font-size: 14px; }
+.texto.apagado, .nota { color: var(--texto-3); font-size: 12.5px; margin: 0; }
+.fatos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px 18px; margin: 0; }
+.fatos > div { min-width: 0; }
+.fatos dt { font-size: 12px; color: var(--texto-3); }
+.fatos dd { margin: 2px 0 0; font-weight: 650; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.fatos dd small { display: block; font-weight: 400; color: var(--texto-2); font-size: 12px; margin-top: 2px; font-variant-numeric: normal; }
+.lista-simples { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; color: var(--texto-2); }
+.ranking { display: grid; gap: 6px; }
+.ranking-trilho { position: relative; height: 10px; display: flex; gap: 2px; }
+.zona { height: 100%; }
+.zona.entra { background: color-mix(in srgb, var(--serie) 70%, transparent); border-radius: 999px 2px 2px 999px; }
+.zona.fica { background: color-mix(in srgb, var(--serie) 30%, transparent); border-radius: 2px; }
+.zona.sai { background: var(--superficie-3); border-radius: 2px 999px 999px 2px; flex: 1; }
+.ranking-marca { position: absolute; top: 50%; width: 16px; height: 16px; border-radius: 50%; background: var(--texto); box-shadow: 0 0 0 3px var(--superficie-2); transform: translate(-50%, -50%); }
+.ranking-legenda { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--texto-3); }
+
+.segmentado { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--seg-trilho); position: relative; margin-left: auto; }
+.segmentado button { all: unset; position: relative; z-index: 1; padding: 4px 12px; border-radius: 999px; font-size: 12px; cursor: pointer; color: var(--texto-3); transition: color var(--dur-rapida); }
+.segmentado button[aria-pressed="true"] { color: var(--texto); font-weight: 600; }
+.segmentado button:focus-visible { box-shadow: var(--anel); }
+.segmentado .indicador { position: absolute; left: 0; top: 50%; height: calc(100% - 6px); border-radius: 999px; background: var(--seg-pilula); box-shadow: 0 0 0 1px var(--borda), 0 0 6px rgba(0, 0, 0, .12); transform: translate(0, -50%); }
+.segmentado.pronto .indicador { transition: transform var(--dur) var(--curva-saida), width var(--dur) var(--curva-saida); }
+.legenda { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--texto-2); }
+.legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.chave-linha { width: 16px; height: 2px; border-radius: 2px; background: var(--serie); }
+.chave-tracejada { width: 16px; height: 0; border-top: 1.5px dashed var(--texto-2); }
+.chave-marca { width: 1px; height: 12px; background: var(--borda-forte); }
+.chave-barra { width: 10px; height: 10px; border-radius: 3px; background: var(--serie); }
+.chave-barra.fora { background: var(--grafico-mudo); }
+.grafico-caixa { position: relative; border-radius: 10px; }
+.grafico { display: block; overflow: visible; touch-action: pan-y; }
+.grafico-vazio { margin: 0; padding: 24px 0; text-align: center; color: var(--texto-3); font-size: 13px; }
+.g-grade { stroke: var(--grafico-grade); stroke-width: 1; shape-rendering: crispEdges; }
+.g-zero { stroke: var(--borda-forte); stroke-width: 1; shape-rendering: crispEdges; }
+.g-eixo { fill: var(--texto-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.g-linha { fill: none; stroke: var(--serie); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.g-area { fill: var(--serie-lavagem); }
+.g-ref { stroke: var(--texto-2); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.g-halo { paint-order: stroke; stroke: var(--superficie-2); stroke-width: 4px; stroke-linejoin: round; }
+.g-ref-texto { fill: var(--texto-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.g-marca { stroke: var(--borda-forte); stroke-width: 1; shape-rendering: crispEdges; }
+.g-ponto { fill: var(--serie); stroke: var(--superficie-2); stroke-width: 2; }
+.g-cruz { stroke: var(--texto-3); stroke-width: 1; shape-rendering: crispEdges; }
+.g-etiqueta rect { fill: var(--texto); }
+.g-etiqueta text { fill: var(--superficie-2); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.g-barra { fill: var(--serie); transition: opacity var(--dur-rapida); }
+.g-barra.fora { fill: var(--grafico-mudo); }
+.g-faixa { fill: var(--grafico-faixa); }
+.g-alvo { fill: transparent; cursor: crosshair; }
+.grafico-caixa.ativo .g-barra:not(.realce) { opacity: .55; }
+.numeros summary { cursor: pointer; font-size: 12.5px; color: var(--texto-2); width: fit-content; border-radius: 6px; }
+.numeros table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+.numeros th { text-align: left; font-weight: 600; color: var(--texto-3); padding: 4px 0; }
+.numeros td { padding: 4px 0; border-top: 1px solid var(--borda); font-variant-numeric: tabular-nums; color: var(--texto-2); }
+.numeros td:last-child, .numeros th:last-child { text-align: right; }
+
+.dica {
+  position: fixed; z-index: 60; pointer-events: none; display: grid; gap: 2px; min-width: 120px; padding: 8px 11px;
+  border-radius: 10px; background: var(--superficie); border: 1px solid var(--borda-forte); box-shadow: var(--sombra-flutua);
+  font-size: 12px; color: var(--texto-2);
+}
+.dica strong { color: var(--texto); font-size: 14px; font-variant-numeric: tabular-nums; }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; z-index: 70; transform: translate(-50%, 16px) scale(.96); opacity: 0;
+  padding: 11px 18px; border-radius: 999px; background: var(--texto); color: var(--superficie); font-weight: 600;
+  font-size: 13px; box-shadow: var(--sombra-flutua); pointer-events: none; display: flex; align-items: center; gap: 8px;
+  transition: opacity 180ms ease, transform 300ms var(--curva-pop);
+}
+.toast.ver { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+.entra { animation: entra 460ms var(--curva-saida) backwards; animation-delay: calc(min(var(--i, 0), 12) * 45ms); }
+@keyframes entra { from { opacity: 0; transform: translateY(8px); } }
+
+@media (max-width: 560px) {
+  .topo { flex-wrap: wrap; }
+  .topo-sub { display: none; }
+  .status { order: 3; width: 100%; justify-content: center; }
+  .kpi-valor { font-size: 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}
+</style>
+</head>
+<body>
+<header class="topo">
+  <div class="topo-marca">
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-5 4 4 7-8"/><path d="M15 8h5v5"/></svg></span>
+    <div style="min-width:0">
+      <h1>Carteira cripto</h1>
+      <p class="topo-sub">Sinais em papel · você executa no app da Binance</p>
+    </div>
+  </div>
+  <div class="status" id="status" data-estado="parado"><span class="ponto" aria-hidden="true"></span><span id="status-texto">Parado</span></div>
+  <div class="topo-acoes">
+    <button class="icone-botao" id="tema" type="button" aria-label="Usar tema claro"></button>
+    <button class="icone-botao" id="fixar" type="button" aria-pressed="true" aria-label="Manter a janela sempre na frente" title="Sempre na frente"></button>
+    <button class="botao primario" id="iniciar" type="button"></button>
+  </div>
+</header>
+
+<main>
+  <section class="resumo" aria-label="Resumo">
+    <div class="kpi">
+      <span class="kpi-rotulo" data-icone="relogio">Decisão em vigor</span>
+      <span class="kpi-valor" id="k-decisao">—</span>
+      <span class="kpi-sub" id="k-decisao-sub">clique em Iniciar</span>
+      <div class="chips" id="k-decisao-chips"></div>
+    </div>
+    <div class="kpi">
+      <span class="kpi-rotulo" data-icone="relogio">Próximo rebalanceamento</span>
+      <span class="kpi-valor" id="k-proximo">—</span>
+      <span class="kpi-sub" id="k-proximo-sub">22h, 06h e 14h (Brasília)</span>
+      <div class="barra" aria-hidden="true"><span id="k-proximo-barra"></span></div>
+    </div>
+    <div class="kpi">
+      <span class="kpi-rotulo" data-icone="carteira">Capital usado nas contas</span>
+      <span class="kpi-valor" id="k-capital">—</span>
+      <span class="kpi-sub" id="k-capital-sub">—</span>
+    </div>
+    <div class="kpi" title="Cada estratégia arrisca só uma parte do capital: com a volatilidade alta, a escala de risco diminui. O que as estratégias pedem em lados opostos se anula.">
+      <span class="kpi-rotulo" data-icone="grafico">Posição total no alvo</span>
+      <span class="kpi-valor" id="k-exposicao">—</span>
+      <span class="kpi-sub" id="k-exposicao-sub">—</span>
+    </div>
+  </section>
+
+  <div class="avisos" id="erro" role="alert"></div>
+  <div class="avisos" id="avisos"></div>
+
+  <section class="card" aria-labelledby="titulo-ordens">
+    <div class="card-cabeca">
+      <h2 id="titulo-ordens">O que fazer agora <span class="contador" id="contador" hidden></span></h2>
+      <p class="card-sub" id="fonte-precos">Clique numa moeda para ver o porquê</p>
+    </div>
+    <div class="vazio" id="vazio">
+      <span class="vazio-icone" data-icone="play"></span>
+      <h3>Pronto para analisar</h3>
+      <p>Ao iniciar, a janela lê a decisão oficial das estratégias, busca o preço de agora na Binance e mostra quanto comprar ou vender de cada moeda. Ela atualiza sozinha a cada 5 segundos.</p>
+      <button class="botao primario" id="iniciar-vazio" type="button"><span class="icone" data-icone="play"></span>Iniciar análise</button>
+    </div>
+    <div id="esqueleto" hidden>
+      <div class="esqueleto esqueleto-linha"></div><div class="esqueleto esqueleto-linha"></div>
+      <div class="esqueleto esqueleto-linha"></div><div class="esqueleto esqueleto-linha"></div>
+    </div>
+    <div class="lista" id="lista" hidden>
+      <div class="linha linha-cabeca" aria-hidden="true">
+        <span>Moeda</span><span>O que fazer</span><span>Quantidade</span><span class="dir">Valor</span>
+        <span class="dir">Preço agora</span><span class="dir">% do capital</span><span class="dir col-conta">Na conta</span>
+        <span>Estratégias</span><span></span>
+      </div>
+      <p class="nada" id="nada" hidden><span class="icone" data-icone="ok"></span>Nada a executar: a carteira já está no alvo.</p>
+      <ul class="grupo" id="grupo-acao" aria-label="Ordens para executar"></ul>
+      <h3 class="grupo-titulo" id="titulo-resto" hidden>Sem ação agora</h3>
+      <ul class="grupo" id="grupo-resto" aria-label="Moedas sem ação"></ul>
+    </div>
+  </section>
+
+  <section class="card anulados" id="anulados" hidden aria-labelledby="titulo-anulados">
+    <div class="card-cabeca">
+      <h2 id="titulo-anulados">Não operar</h2>
+      <p class="card-sub">Uma estratégia compra e outra vende: o líquido é pequeno demais para valer o custo</p>
+    </div>
+    <div class="chips" id="anulados-lista"></div>
+  </section>
+
+  <details class="card como-ler">
+    <summary><span class="icone seta-abre" data-icone="seta"></span>Como ler esta janela</summary>
+    <ol>
+      <li>As estratégias decidem às <b>22h, 06h e 14h</b> (Brasília). Cada uma escolhe 5 moedas para comprar e 5 para vender. Entre esses horários a decisão não muda.</li>
+      <li>A cada 5 segundos a janela pega o <b>preço de agora</b> e transforma a decisão (% do capital) em quantidade: % × capital ÷ preço, arredondado ao lote da Binance. Por isso a quantidade muda um pouco entre as atualizações.</li>
+      <li>Com a conta demo conectada, a janela desconta o que você já tem: a quantidade é só <b>o que falta</b>.</li>
+      <li><b>Clique numa moeda</b> para ver por que ela foi escolhida, o preço de entrada do modelo, o funding, a regra de saída e o que esperar.</li>
+      <li><b>Reduzir e Fechar</b>: marque Reduce-Only no app, para não abrir posição do outro lado.</li>
+    </ol>
+  </details>
+</main>
+
+<div class="veu" id="veu" hidden></div>
+<aside class="detalhe" id="detalhe" role="dialog" aria-modal="true" aria-labelledby="detalhe-titulo" hidden>
+  <div class="detalhe-cabeca">
+    <span class="avatar" id="detalhe-avatar" aria-hidden="true"></span>
+    <div style="min-width:0"><h2 id="detalhe-titulo">Moeda</h2><p id="detalhe-sub"></p></div>
+    <button class="icone-botao" id="detalhe-fechar" type="button" aria-label="Fechar detalhes"></button>
+  </div>
+  <div class="detalhe-corpo" id="detalhe-corpo"></div>
+</aside>
+<div class="dica" id="dica" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+// ---------- utilidades ----------
+const $ = (id) => document.getElementById(id);
+const PARAMS = new URLSearchParams(location.search);
+const TOKEN = PARAMS.get('t') || '';
+const ATUALIZA_MS = 5000;
+const HORA = 3600e3, DIA = 24 * HORA;
+const ACOES = new Set(['comprar', 'vender', 'reduzir', 'fechar']);
+const CURTO = {'Funding 8h': 'Funding 8h', 'Funding 24h': 'Funding 24h', 'Momentum 30d': 'Momentum'};
+const semMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const ICONES = {
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none"/></svg>',
+  parar: '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/></svg>',
+  fixar: '<svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/></svg>',
+  sol: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  lua: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
+  copiar: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>',
+  ok: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  fechar: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
+  alerta: '<svg viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>',
+  seta: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+  relogio: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  carteira: '<svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h11v3"/><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M16 14.5h.01"/></svg>',
+  grafico: '<svg viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M6 15l4-4 3 3 5-6"/></svg>',
+};
+function icone(nome, cls = 'icone') {
+  const s = document.createElement('span');
+  s.className = cls; s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICONES[nome];
+  return s;
+}
+// cria elementos sem innerHTML: o que vem da API entra só como texto
+function h(tag, props = {}, ...filhos) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const f of filhos.flat()) if (f != null && f !== false) el.append(f instanceof Node ? f : document.createTextNode(String(f)));
+  return el;
+}
+const NS = 'http://www.w3.org/2000/svg';
+function sv(tag, atributos = {}, texto) {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(atributos)) if (v != null) el.setAttribute(k, v);
+  if (texto != null) el.textContent = texto;
+  return el;
+}
+
+const nf = (op) => new Intl.NumberFormat('pt-BR', op);
+const fmt = {
+  num: (x, d = 2) => x == null ? '—' : nf({maximumFractionDigits: d}).format(x),
+  fixo: (x, d = 2) => x == null ? '—' : nf({minimumFractionDigits: d, maximumFractionDigits: d}).format(x),
+  usdt: (x) => {
+    if (x == null) return '—';
+    const a = Math.abs(x);
+    return fmt.fixo(x, a === 0 || a >= 0.01 ? 2 : 4) + ' USDT';
+  },
+  sinalUsdt: (x) => x == null ? '—' : (x >= 0 ? '+' : '−') + fmt.usdt(Math.abs(x)),
+  preco: (p) => p == null ? '—' : nf(p >= 1000 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : {maximumSignificantDigits: 6}).format(p),
+  pct: (x, d = 2, sinal = true) => x == null ? '—' : nf({style: 'percent', minimumFractionDigits: d, maximumFractionDigits: d, signDisplay: sinal ? 'exceptZero' : 'auto'}).format(x),
+  hora: (ms) => nf.hora.format(ms),
+  dia: (ms) => nf.dia.format(ms),
+  diaHora: (ms) => `${fmt.dia(ms)} ${fmt.hora(ms)}`,
+  duracao: (ms) => {
+    const s = Math.max(0, Math.round(ms / 1000)), hh = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60);
+    if (hh >= 48) return `${Math.floor(hh / 24)} dias`;
+    if (hh) return `${hh} h ${String(mm).padStart(2, '0')} min`;
+    return mm ? `${mm} min` : `${s} s`;
+  },
+  relogio: (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  },
+};
+nf.hora = new Intl.DateTimeFormat('pt-BR', {timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'});
+nf.dia = new Intl.DateTimeFormat('pt-BR', {timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit'});
+
+function casas(passo) {
+  if (!passo) return 4;
+  let d = 0;
+  while (d < 8 && Math.abs(Math.round(passo * 10 ** d) - passo * 10 ** d) > 1e-9) d++;
+  return d;
+}
+const qtd = (q, passo) => q == null ? '—' : nf({maximumFractionDigits: casas(passo)}).format(Math.abs(q));
+function qtdCopia(q, passo) {  // como o app aceita: ponto decimal, sem milhar
+  const d = casas(passo);
+  let s = Math.abs(q).toFixed(d);
+  if (d > 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+  return s;
+}
+const iniciais = (moeda) => moeda.replace(/^1000+/, '').slice(0, 3);
+
+// ---------- estado ----------
+const st = {
+  rodando: false, geracao: 0, dados: null, okEm: 0, erro: null, desvio: 0, primeira: true,
+  linhas: new Map(), precos: new Map(), detalhe: null, chaves: {},
+};
+const agora = () => Date.now() + st.desvio;
+
+async function api(caminho, extra = {}) {
+  const q = new URLSearchParams({t: TOKEN, ...extra});
+  const r = await fetch(`/api/${caminho}?${q}`, {cache: 'no-store'});
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+// ---------- ciclo ----------
+async function ciclo(g) {
+  if (!st.rodando || g !== st.geracao) return;
+  try {
+    const d = await api('estado');
+    if (g !== st.geracao) return;
+    if (d.erro) st.erro = d.erro;
+    else {
+      st.erro = null; st.okEm = Date.now(); st.desvio = d.agora - Date.now(); st.dados = d;
+      render(d);
+    }
+  } catch (e) {
+    if (g !== st.geracao) return;
+    st.erro = `a janela perdeu o contato com o servidor local (${e.message})`;
+  }
+  renderErro(); renderStatus();
+  if (st.rodando && g === st.geracao) setTimeout(() => ciclo(g), ATUALIZA_MS);
+}
+function iniciar() {
+  st.rodando = true; st.geracao++;
+  botaoIniciar();
+  if (!st.dados) { $('vazio').hidden = true; $('esqueleto').hidden = false; }
+  renderStatus();
+  ciclo(st.geracao);
+}
+function parar() {
+  st.rodando = false; st.geracao++;
+  botaoIniciar(); renderStatus();
+}
+function botaoIniciar() {
+  const b = $('iniciar');
+  b.className = 'botao ' + (st.rodando ? 'secundario' : 'primario');
+  b.replaceChildren(icone(st.rodando ? 'parar' : 'play'), st.rodando ? 'Parar' : 'Iniciar');
+}
+
+// ---------- render principal ----------
+function render(d) {
+  renderResumo(d);
+  renderAvisos(d);
+  renderLinhas(d);
+  renderAnulados(d);
+  atualizaDetalheAoVivo(d);
+  st.primeira = false;
+  tick();
+}
+
+function renderStatus() {
+  const el = $('status'), t = $('status-texto');
+  if (!st.rodando) { el.dataset.estado = 'parado'; t.textContent = 'Parado'; return; }
+  if (st.erro && (!st.okEm || Date.now() - st.okEm > 15000)) { el.dataset.estado = 'erro'; t.textContent = 'Sem atualização'; return; }
+  if (!st.okEm) { el.dataset.estado = 'carregando'; t.textContent = 'Analisando…'; return; }
+  el.dataset.estado = 'vivo';
+  t.textContent = `Ao vivo · atualizado há ${Math.max(0, Math.round((Date.now() - st.okEm) / 1000))} s`;
+}
+
+function renderErro() {
+  const chave = st.erro || '';
+  if (st.chaves.erro === chave) return;
+  st.chaves.erro = chave;
+  $('erro').replaceChildren(...(st.erro ? [h('div', {class: 'aviso erro'}, icone('alerta'),
+    h('div', {}, h('strong', {}, 'Não consegui atualizar'), h('p', {}, `${st.erro}. Tento de novo em 5 segundos; os números abaixo são da última atualização.`)))] : []));
+}
+
+function contaAte(el, alvo, formata) {  // número que conta até o valor, só na primeira vez
+  if (!st.primeira || semMovimento()) { el.textContent = formata(alvo); return; }
+  const ini = performance.now(), dur = 700;
+  const passo = (t) => {
+    const p = Math.min(1, (t - ini) / dur), e = 1 - (1 - p) ** 3;
+    el.textContent = formata(alvo * e);
+    if (p < 1) requestAnimationFrame(passo);
+  };
+  requestAnimationFrame(passo);
+}
+
+function renderResumo(d) {
+  $('k-decisao').textContent = d.decisao ? fmt.hora(d.decisao) : '—';
+  const chips = [
+    ...d.estrategias.map((e) => h('span', {class: 'chip', title: `escala de risco ${fmt.pct(e.exposicao, 0, false)}`}, `${e.nome} · ${fmt.hora(e.decisao)}`)),
+    ...d.aguardando.map((a) => h('span', {class: 'chip apagado'}, `${a.nome} começa ${fmt.hora(a.comeca)}`)),
+  ];
+  const chave = JSON.stringify([d.estrategias, d.aguardando]);
+  if (st.chaves.chips !== chave) { st.chaves.chips = chave; $('k-decisao-chips').replaceChildren(...chips); }
+  $('k-proximo').textContent = fmt.hora(d.proximo);
+
+  const cap = $('k-capital');
+  contaAte(cap, d.capital, (v) => `${fmt.num(v, 0)} USDT`);
+  $('k-capital-sub').textContent = {
+    'do config': 'valor do config (sem conta demo)',
+    'patrimônio do demo': 'patrimônio da conta demo',
+    'definido por você': 'definido por você (--capital)',
+  }[d.capital_origem] || d.capital_origem;
+
+  let comprado = 0, vendido = 0;
+  for (const l of d.linhas) { if (l.peso > 0) comprado += l.peso; else if (l.peso < 0) vendido -= l.peso; }
+  contaAte($('k-exposicao'), comprado + vendido, (v) => fmt.pct(v, 1, false));
+  $('k-exposicao-sub').textContent = `▲ ${fmt.pct(comprado, 1, false)} comprado · ▼ ${fmt.pct(vendido, 1, false)} vendido`;
+}
+
+function renderAvisos(d) {
+  const itens = [];
+  if (!d.conectada) {
+    if (d.conta.startsWith('demo:')) itens.push(['erro', 'alerta', 'A conta demo não respondeu', `${d.conta.slice(5).trim()}. As quantidades supõem carteira vazia.`]);
+    else itens.push(['info', 'info', 'Conta demo não conectada', 'As quantidades supõem que você ainda não tem posição. Para a janela descontar o que já está na conta, coloque a chave de leitura do demo no arquivo .env (modelo em .env.example).']);
+  }
+  for (const a of d.avisos) itens.push(['info', 'relogio', null, a.charAt(0).toUpperCase() + a.slice(1) + '.']);
+  const chave = JSON.stringify(itens);
+  if (st.chaves.avisos === chave) return;
+  st.chaves.avisos = chave;
+  $('avisos').replaceChildren(...itens.map(([tipo, ic, titulo, texto]) =>
+    h('div', {class: `aviso ${tipo}`}, icone(ic), h('div', {}, titulo && h('strong', {}, titulo), h('p', {}, texto)))));
+}
+
+// ---------- linhas ----------
+const ROTULOS = {
+  'comprar': ['▲', 'Comprar', 'comprar'], 'vender': ['▼', 'Vender', 'vender'],
+  'reduzir': ['', 'Reduzir', 'ajuste'], 'fechar': ['', 'Fechar', 'ajuste'],
+  'ok': ['✓', 'No alvo', ''], 'abaixo do mínimo': ['', 'Pequeno demais', 'apagado'], 'sem par': ['', '', 'apagado'],
+};
+function rotulo(l, d) {
+  if (l.situacao === 'sem par') return d.conectada ? 'Não existe no demo' : 'Fora de negociação';
+  return ROTULOS[l.situacao]?.[1] ?? l.situacao;
+}
+function textoPilula(l, d) {
+  const seta = ROTULOS[l.situacao]?.[0];
+  return (seta ? seta + ' ' : '') + rotulo(l, d);
+}
+
+function renderLinhas(d) {
+  $('vazio').hidden = true; $('esqueleto').hidden = true; $('lista').hidden = false;
+  $('lista').classList.toggle('com-conta', d.conectada);
+  const vistos = new Set(), acao = [], resto = [];
+  d.linhas.forEach((l, i) => {
+    vistos.add(l.ativo);
+    let li = st.linhas.get(l.ativo);
+    if (!li) {
+      li = criaLinha(l.ativo);
+      li.classList.add('entra'); li.style.setProperty('--i', i);
+      li.addEventListener('animationend', () => li.classList.remove('entra'), {once: true});
+      st.linhas.set(l.ativo, li);
+    }
+    preencheLinha(li, l, d);
+    (ACOES.has(l.situacao) ? acao : resto).push(li);
+  });
+  for (const [k, li] of st.linhas) if (!vistos.has(k)) { li.remove(); st.linhas.delete(k); }
+  ordena($('grupo-acao'), acao); ordena($('grupo-resto'), resto);
+  $('titulo-resto').hidden = !resto.length;
+  $('nada').hidden = acao.length > 0 || !d.linhas.length;
+  const c = $('contador'); c.hidden = false; c.textContent = acao.length;
+  $('fonte-precos').replaceChildren(icone('info', 'icone mini'), `Preços de agora: ${d.precos_de} · clique numa moeda para ver o porquê`);
+}
+function ordena(ul, itens) {
+  itens.forEach((li, i) => { if (ul.children[i] !== li) ul.insertBefore(li, ul.children[i] || null); });
+  while (ul.children.length > itens.length) ul.lastElementChild.remove();
+}
+
+function criaLinha(ativo) {
+  const li = h('li', {class: 'linha'});
+  const r = li.ref = {
+    abrir: h('button', {class: 'linha-abrir', type: 'button'}),
+    avatar: h('span', {class: 'avatar', 'aria-hidden': 'true'}),
+    nome: h('span', {class: 'moeda-nome'}), par: h('span', {class: 'moeda-par'}),
+    pilula: h('span', {class: 'pilula'}),
+    qtd: h('strong', {class: 'num'}), unidade: h('span', {class: 'unidade'}), lado: h('span', {class: 'qtd-lado'}),
+    copiar: h('button', {class: 'copiar', type: 'button'}, icone('copiar')),
+    valor: h('span', {class: 'num'}), nota: h('small', {class: 'c-nota'}),
+    preco: h('span', {class: 'preco num'}), peso: h('span', {class: 'num'}), conta: h('span', {class: 'num'}),
+    porque: h('span', {class: 'porque'}),
+  };
+  r.abrir.addEventListener('click', () => abrirDetalhe(ativo, r.abrir));
+  r.copiar.addEventListener('click', (ev) => { ev.stopPropagation(); copiar(li.linha); });
+  li.append(
+    h('div', {class: 'c c-moeda'}, h('span', {class: 'moeda'}, r.avatar, h('span', {class: 'moeda-texto'}, r.nome, r.par))),
+    h('div', {class: 'c c-acao'}, r.pilula),
+    h('div', {class: 'c c-qtd', 'data-label': 'Quantidade'}, h('span', {class: 'qtd'}, h('span', {class: 'qtd-texto'}, r.qtd, ' ', r.unidade, r.lado), r.copiar)),
+    h('div', {class: 'c c-valor', 'data-label': 'Valor'}, r.valor, r.nota),
+    h('div', {class: 'c c-preco', 'data-label': 'Preço agora'}, r.preco),
+    h('div', {class: 'c c-peso', 'data-label': '% do capital'}, r.peso),
+    h('div', {class: 'c c-conta col-conta', 'data-label': 'Na conta'}, r.conta),
+    h('div', {class: 'c c-porque'}, r.porque),
+    h('div', {class: 'c c-seta'}, icone('seta')),
+    r.abrir,
+  );
+  return li;
+}
+
+function preencheLinha(li, l, d) {
+  li.linha = l;
+  const r = li.ref, acao = ACOES.has(l.situacao), ajuste = l.situacao === 'reduzir' || l.situacao === 'fechar';
+  const q = acao ? l.falta_qtd : l.alvo_qtd;
+  r.avatar.textContent = iniciais(l.moeda);
+  r.nome.textContent = l.moeda; r.par.textContent = l.ativo;
+  r.pilula.className = 'pilula ' + (ROTULOS[l.situacao]?.[2] || '');
+  r.pilula.textContent = textoPilula(l, d);
+  r.qtd.textContent = qtd(q, l.lote);
+  r.unidade.textContent = l.moeda;
+  r.lado.textContent = ajuste ? (l.falta_qtd > 0 ? ' · comprar' : ' · vender') : '';
+  r.copiar.hidden = !acao || !l.falta_qtd;
+  r.copiar.setAttribute('aria-label', `Copiar ${qtdCopia(l.falta_qtd || 0, l.lote)} ${l.moeda}`);
+  r.copiar.title = 'Copiar a quantidade';
+  const usdt = acao ? l.falta_usdt : l.alvo_usdt;
+  r.valor.textContent = usdt == null ? '—' : fmt.usdt(Math.abs(usdt));
+  r.nota.textContent = l.situacao === 'abaixo do mínimo' && l.minimo ? `mínimo ${fmt.num(l.minimo, 2)} USDT` : ajuste ? 'use Reduce-Only' : '';
+  const antes = st.precos.get(l.ativo);
+  r.preco.textContent = fmt.preco(l.preco);
+  if (antes != null && l.preco != null && l.preco !== antes) pisca(r.preco, l.preco > antes ? 'sobe' : 'desce');
+  st.precos.set(l.ativo, l.preco);
+  r.peso.textContent = l.peso ? fmt.pct(l.peso, 2) : '0%';
+  r.conta.textContent = l.na_conta == null ? '—' : l.na_conta ? `${l.na_conta > 0 ? '▲' : '▼'} ${qtd(l.na_conta, l.lote)}` : '0';
+  const chave = JSON.stringify(l.porque);
+  if (r.porque.dataset.chave !== chave) {
+    r.porque.dataset.chave = chave;
+    r.porque.replaceChildren(...(l.porque || []).map((p) => h('span', {class: 'tag', title: `${p.nome} ${p.peso > 0 ? 'compra' : 'vende'} ${fmt.pct(Math.abs(p.peso), 2, false)} do capital`},
+      h('span', {class: 'tag-seta ' + (p.peso > 0 ? 'compra' : 'venda'), 'aria-hidden': 'true'}, p.peso > 0 ? '▲' : '▼'), CURTO[p.nome] || p.nome)));
+  }
+  r.abrir.setAttribute('aria-label', `${l.moeda}: ${rotulo(l, d)} ${qtd(q, l.lote)}. Ver detalhes`);
+  li.classList.toggle('apagada', !acao);
+}
+
+function pisca(el, cls) {
+  el.classList.remove('sobe', 'desce');
+  void el.offsetWidth;
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 120);
+}
+
+function renderAnulados(d) {
+  $('anulados').hidden = !d.anulados.length;
+  const chave = d.anulados.join(',');
+  if (st.chaves.anulados === chave) return;
+  st.chaves.anulados = chave;
+  $('anulados-lista').replaceChildren(...d.anulados.map((a) => {
+    const b = h('button', {class: 'chip chip-botao', type: 'button', 'aria-label': `${a}: ver por que não operar`}, a.replace(/USDT$/, ''), icone('seta', 'icone mini'));
+    b.addEventListener('click', () => abrirDetalhe(a, b));
+    return b;
+  }));
+}
+
+async function copiar(l) {
+  if (!l || !l.falta_qtd) return;
+  const texto = qtdCopia(l.falta_qtd, l.lote);
+  try { await navigator.clipboard.writeText(texto); }
+  catch {
+    const ta = h('textarea', {style: 'position:fixed;left:-9999px'});
+    ta.value = texto; document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  aviso(`Copiado: ${texto} ${l.moeda} (${l.falta_qtd > 0 ? 'comprar' : 'vender'})`);
+}
+let toastTempo;
+function aviso(texto) {
+  const t = $('toast');
+  t.replaceChildren(icone('ok'), texto);
+  t.classList.add('ver');
+  clearTimeout(toastTempo);
+  toastTempo = setTimeout(() => t.classList.remove('ver'), 2200);
+}
+
+// ---------- relógio ----------
+function tick() {
+  renderStatus();
+  const d = st.dados;
+  const ag = agora();
+  if (d) {
+    $('k-decisao-sub').textContent = d.decisao ? `há ${fmt.duracao(ag - d.decisao)}` : 'nenhuma decisão em papel ainda';
+    const falta = d.proximo - ag;
+    $('k-proximo-sub').textContent = falta > 0 ? `em ${fmt.relogio(falta)}` : 'agora: a tarefa roda 2 min depois';
+    const frac = Math.min(1, Math.max(0, (ag - d.inicio_periodo) / (d.proximo - d.inicio_periodo)));
+    $('k-proximo-barra').style.width = (frac * 100).toFixed(2) + '%';
+  }
+  for (const el of document.querySelectorAll('[data-ate]')) {
+    const falta = +el.dataset.ate - ag;
+    el.textContent = falta > 0 ? `em ${fmt.duracao(falta)}` : 'agora';
+  }
+}
+setInterval(tick, 1000);
+
+// ---------- detalhe ----------
+function abrirDetalhe(ativo, origem) {
+  const painel = $('detalhe'), veu = $('veu');
+  st.detalhe = {ativo, origem, dados: null, faixa: '3d'};
+  const moeda = ativo.replace(/USDT$/, '');
+  $('detalhe-titulo').textContent = moeda;
+  $('detalhe-sub').textContent = `${ativo} · perpétuo USDT-M`;
+  $('detalhe-avatar').textContent = iniciais(moeda);
+  $('detalhe-corpo').replaceChildren(...[96, 140, 220, 180].map((alt) => h('div', {class: 'esqueleto', style: `height:${alt}px`})));
+  if (painel.hidden) {
+    painel.hidden = false; veu.hidden = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => { painel.classList.add('aberto'); veu.classList.add('aberto'); }));
+  }
+  $('detalhe-fechar').focus({preventScroll: true});
+  carregaDetalhe(ativo);
+}
+async function carregaDetalhe(ativo) {
+  try {
+    const d = await api('ativo', {s: ativo});
+    if (st.detalhe?.ativo !== ativo) return;
+    if (d.erro) erroDetalhe(d.erro);
+    else { st.detalhe.dados = d; renderDetalhe(d); }
+  } catch (e) {
+    if (st.detalhe?.ativo === ativo) erroDetalhe(`sem resposta do servidor local (${e.message})`);
+  }
+}
+function erroDetalhe(msg) {
+  $('detalhe-corpo').replaceChildren(h('div', {class: 'aviso erro'}, icone('alerta'), h('div', {}, h('strong', {}, 'Não consegui carregar'), h('p', {}, msg + '.'))));
+}
+function fecharDetalhe() {
+  const painel = $('detalhe'), veu = $('veu');
+  if (painel.hidden) return;
+  const origem = st.detalhe?.origem;
+  st.detalhe = null;
+  escondeDica();
+  painel.classList.remove('aberto'); veu.classList.remove('aberto');
+  const fim = () => { if (!st.detalhe) { painel.hidden = true; veu.hidden = true; } };
+  if (semMovimento()) fim();
+  else painel.addEventListener('transitionend', function f(ev) { if (ev.target === painel) { painel.removeEventListener('transitionend', f); fim(); } });
+  if (origem?.isConnected) origem.focus({preventScroll: true});
+}
+$('veu').addEventListener('click', fecharDetalhe);
+document.addEventListener('keydown', (ev) => {
+  const painel = $('detalhe');
+  if (painel.hidden) return;
+  if (ev.key === 'Escape' && !ev.defaultPrevented) { ev.preventDefault(); fecharDetalhe(); return; }
+  if (ev.key === 'Tab') {  // o foco fica dentro do painel
+    const focaveis = [...painel.querySelectorAll('button, [href], summary, [tabindex]:not([tabindex="-1"])')].filter((e) => !e.hidden && e.offsetParent !== null);
+    if (!focaveis.length) return;
+    const [primeiro, ultimo] = [focaveis[0], focaveis.at(-1)];
+    if (ev.shiftKey && document.activeElement === primeiro) { ev.preventDefault(); ultimo.focus(); }
+    else if (!ev.shiftKey && document.activeElement === ultimo) { ev.preventDefault(); primeiro.focus(); }
+    else if (!painel.contains(document.activeElement)) { ev.preventDefault(); primeiro.focus(); }
+  }
+});
+
+function precoAtual(d) {
+  const viva = st.dados?.linhas.find((x) => x.ativo === d.ativo);
+  return viva?.preco ?? d.linha?.preco ?? d.funding?.marcacao ?? d.precos.at(-1)?.[1] ?? null;
+}
+function variacao24h(d) {
+  const p = d.precos;
+  if (p.length < 25) return null;
+  const fim = p.at(-1), alvo = fim[0] - DIA;
+  const antes = p[maisPerto(p, alvo)];
+  return Math.abs(antes[0] - alvo) <= 2 * HORA ? fim[1] / antes[1] - 1 : null;
+}
+function secao(titulo, ...filhos) { return h('section', {class: 'det-secao'}, h('h3', {}, titulo), ...filhos); }
+function fatos(itens) {
+  return h('dl', {class: 'fatos'}, ...itens.filter(Boolean).map(([dt, dd, sub]) =>
+    h('div', {}, h('dt', {}, dt), h('dd', {}, dd, sub ? h('small', {}, sub) : null))));
+}
+function pilulaLado(lado) {
+  if (lado > 0) return h('span', {class: 'pilula comprar'}, '▲ Comprada');
+  if (lado < 0) return h('span', {class: 'pilula vender'}, '▼ Vendida');
+  return h('span', {class: 'pilula apagado'}, 'Fora da carteira');
+}
+
+function renderDetalhe(d) {
+  const corpo = $('detalhe-corpo');
+  const secoes = [secaoTopo(d), secaoPorque(d), secaoEntradaSaida(d), secaoFunding(d), secaoEsperar(d)];
+  if (d.avisos.length) secoes.push(secao('Avisos', ...d.avisos.map((a) => h('p', {class: 'texto apagado'}, a))));
+  secoes.forEach((s, i) => {
+    s.classList.add('entra'); s.style.setProperty('--i', i);
+    s.addEventListener('animationend', () => s.classList.remove('entra'), {once: true});
+  });
+  corpo.replaceChildren(...secoes);
+  corpo.scrollTop = 0;
+  requestAnimationFrame(() => desenhaGraficos(d));
+  tick();
+}
+
+function secaoTopo(d) {
+  const p = precoAtual(d), v = variacao24h(d);
+  const preco = h('strong', {id: 'det-preco', class: 'det-preco-valor num', 'data-v': p ?? ''}, fmt.preco(p));
+  return h('section', {class: 'det-topo'},
+    h('div', {class: 'det-preco'}, h('span', {class: 'rotulo'}, 'Preço agora'), preco,
+      v == null ? null : h('span', {class: 'variacao ' + (v >= 0 ? 'sobe' : 'desce')}, `${v >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(v), 2, false)} em 24 h`)),
+    caixaAcao(d));
+}
+function caixaAcao(d) {
+  if (d.anulado) return h('div', {class: 'det-acao'}, h('span', {class: 'pilula apagado'}, 'Não operar'),
+    h('p', {class: 'texto'}, 'As estratégias pedem lados opostos e o que sobra é pequeno demais para valer o custo. O cálculo está em "Por que esta decisão".'));
+  if (!d.linha) return h('div', {class: 'det-acao'}, h('p', {class: 'texto'}, 'Esta moeda não está na carteira consolidada agora.'));
+  const box = h('div', {id: 'det-acao'});
+  preencheAcao(box, d.linha, st.dados || d);
+  return box;
+}
+function preencheAcao(box, l, d) {
+  const acao = ACOES.has(l.situacao);
+  if (box.dataset.situacao === l.situacao && box.ref) {  // só atualiza os números (não tira o foco do botão)
+    box.ref.qtd.textContent = qtd(l.falta_qtd, l.lote);
+    box.ref.sub.textContent = subAcao(l);
+    box.ref.copia.textContent = `Copiar ${qtdCopia(l.falta_qtd, l.lote)}`;
+    box.ref.botao.onclick = () => copiar(l);
+    return;
+  }
+  box.dataset.situacao = l.situacao; box.ref = null;
+  box.className = 'det-acao ' + (ROTULOS[l.situacao]?.[2] || '');
+  const filhos = [h('span', {class: 'pilula ' + (ROTULOS[l.situacao]?.[2] || '')}, textoPilula(l, d))];
+  if (acao) {
+    const ref = {qtd: h('strong', {class: 'num'}, qtd(l.falta_qtd, l.lote)), sub: h('p', {class: 'det-acao-sub'}, subAcao(l)), copia: h('span', {}, `Copiar ${qtdCopia(l.falta_qtd, l.lote)}`)};
+    ref.botao = h('button', {class: 'botao primario', type: 'button'}, icone('copiar'), ref.copia);
+    ref.botao.onclick = () => copiar(l);
+    filhos.push(h('div', {class: 'det-acao-qtd'}, ref.qtd, ' ', l.moeda), ref.sub, ref.botao);
+    if (l.situacao === 'reduzir' || l.situacao === 'fechar') filhos.push(h('p', {class: 'det-acao-sub'}, 'Marque Reduce-Only no app, para não abrir posição do outro lado.'));
+    box.ref = ref;
+  } else if (l.situacao === 'ok') {
+    filhos.push(h('p', {class: 'texto'}, `A conta já está no alvo (${qtd(l.na_conta, l.lote)} ${l.moeda}). O que sobra é menor que a ordem mínima da Binance.`));
+  } else if (l.situacao === 'abaixo do mínimo') {
+    filhos.push(h('p', {class: 'texto'}, `O alvo vale ${fmt.usdt(Math.abs(l.alvo_usdt ?? 0))}, e a Binance só aceita ordens a partir de ${fmt.num(l.minimo, 2)} USDT. Com mais capital, ela entra.`));
+  } else if (l.situacao === 'sem par') {
+    filhos.push(h('p', {class: 'texto'}, d.conectada ? 'Este par não existe na conta demo: não dá para testar esta moeda lá.' : 'Este par está fora de negociação agora.'));
+  }
+  box.replaceChildren(...filhos);
+}
+function subAcao(l) {
+  const conta = l.na_conta != null ? ` · na conta ${l.na_conta ? (l.na_conta > 0 ? '▲ ' : '▼ ') + qtd(l.na_conta, l.lote) : '0'}` : '';
+  return `≈ ${fmt.usdt(Math.abs(l.falta_usdt ?? 0))} ao preço de agora · alvo ${fmt.pct(l.peso, 2)} do capital${conta}`;
+}
+
+// por que
+function criterio(e) {
+  if (e.feature === 'funding_72h') return e.lado_ranking > 0 ? 'funding mais baixo nas 72 h' : 'funding mais alto nas 72 h';
+  if (e.feature === 'mom_720h') return e.lado_ranking > 0 ? 'melhor retorno em 30 dias' : 'pior retorno em 30 dias';
+  return e.feature;
+}
+function valorFeature(e) {
+  if (e.valor == null) return null;
+  if (e.feature === 'funding_72h') return `funding somado de ${fmt.pct(e.valor, 3)}`;
+  if (e.feature === 'mom_720h') return `${fmt.pct(Math.expm1(e.valor), 1)} em 30 dias`;
+  return fmt.num(e.valor, 4);
+}
+function regraEstrategia(e) {
+  if (e.feature === 'funding_72h') return 'Vende as 5 moedas de funding mais alto, que pagam a quem está vendido, e compra as 5 de funding mais baixo, que custam pouco ou pagam a quem está comprado (quando o funding é negativo).';
+  if (e.feature === 'mom_720h') return 'Compra as 5 moedas com melhor retorno em 30 dias e vende as 5 com pior retorno, apostando que a tendência continua.';
+  return '';
+}
+function secaoPorque(d) {
+  const s = secao('Por que esta decisão');
+  if (!d.estrategias.length) { s.append(h('p', {class: 'texto'}, 'Ainda não há decisão em papel.')); return s; }
+  s.append(h('p', {class: 'texto'}, 'Três estratégias decidem, cada uma com um terço do capital. Cada uma ordena as moedas mais negociadas por um critério, compra as 5 primeiras de um lado e vende as 5 do outro.'));
+  for (const e of d.estrategias) {
+    const frase = e.posicao == null
+      ? `${d.moeda} não estava no universo desta estratégia na decisão: ela só olha as moedas mais negociadas, com pelo menos 60 dias de histórico.`
+      : `${d.moeda} ficou em ${e.posicao}º de ${e.n} no ranking de ${criterio(e)}${valorFeature(e) ? ` (${valorFeature(e)})` : ''}.`;
+    const situacao = e.lado
+      ? `Está ${e.lado > 0 ? 'comprada' : 'vendida'}${e.desde ? ` desde ${fmt.diaHora(e.desde)}` : ''}. Só sai quando ${d.moeda} passar do ${d.k_saida}º lugar.`
+      : e.posicao == null ? ''
+      : e.posicao <= d.k
+        ? `Está entre as ${d.k} primeiras, mas as vagas deste lado estão com moedas que já estavam na carteira e continuam entre as ${d.k_saida} primeiras. Essa faixa de tolerância evita trocar de posição à toa.`
+        : `Para entrar, precisaria estar entre as ${d.k} primeiras de um lado e haver vaga.`;
+    s.append(h('div', {class: 'det-cartao'},
+      h('div', {class: 'det-cartao-cabeca'}, h('strong', {}, e.nome), pilulaLado(e.lado), h('span', {class: 'det-cartao-hora'}, `decisão das ${fmt.hora(e.decisao)}`)),
+      h('p', {class: 'texto forte'}, frase),
+      e.posicao ? medidorRanking(e, d) : null,
+      h('p', {class: 'texto'}, `${regraEstrategia(e)} ${situacao}`.trim()),
+      e.lado ? fatos([
+        ['Peso na estratégia', fmt.pct(Math.abs(e.peso), 2, false), `${fmt.pct(0.5 / d.k, 0, false)} por moeda × escala de risco ${fmt.pct(e.exposicao, 0, false)}`],
+        ['No capital total', fmt.pct(Math.abs(e.peso_total), 2, false), `≈ ${fmt.usdt(Math.abs(e.peso_total) * d.capital)}`],
+        ['Escala de risco', fmt.pct(e.exposicao, 0, false), e.vol ? `volatilidade da estratégia ≈ ${fmt.pct(e.vol, 0, false)} ao ano; o alvo é ${fmt.pct(d.vol_alvo, 0, false)}` : 'volatilidade abaixo do alvo: escala cheia'],
+      ]) : null));
+  }
+  for (const a of d.aguardando) s.append(h('p', {class: 'texto apagado'}, `${a.nome} começa a decidir às ${fmt.hora(a.comeca)}.`));
+  const com = d.estrategias.filter((e) => e.lado);
+  if (com.length >= 2 || d.anulado) {
+    const liquido = com.reduce((t, e) => t + e.peso_total, 0), bruto = com.reduce((t, e) => t + Math.abs(e.peso_total), 0);
+    s.append(h('div', {class: 'det-cartao destaque'}, h('strong', {}, 'Somando as estratégias'),
+      h('ul', {class: 'lista-simples'}, ...com.map((e) => h('li', {},
+        h('span', {class: 'tag-seta ' + (e.lado > 0 ? 'compra' : 'venda'), 'aria-hidden': 'true'}, e.lado > 0 ? '▲' : '▼'),
+        ` ${e.nome} ${e.lado > 0 ? 'compra' : 'vende'} `, h('strong', {class: 'num'}, fmt.pct(Math.abs(e.peso_total), 2, false)), ' do capital'))),
+      h('p', {class: 'texto'}, d.anulado
+        ? `Sobra ${fmt.pct(liquido, 2)}: menos de ${fmt.pct(d.min_liquido, 0, false)} da soma (${fmt.pct(bruto, 2, false)}). As estratégias se anulam e não vale pagar o custo de operar.`
+        : `Líquido: ${fmt.pct(liquido, 2)} do capital. É o alvo que a janela usa.`)));
+  }
+  return s;
+}
+function medidorRanking(e, d) {
+  const n = Math.max(e.n, d.k_saida + 1), k = d.k, ks = d.k_saida;
+  const lado = e.lado_ranking > 0 ? 'comprado' : 'vendido';
+  const zona = e.posicao <= k ? 'zona de entrada' : e.posicao <= ks ? 'zona em que fica (se já estiver)' : 'fora';
+  return h('div', {class: 'ranking', role: 'img', 'aria-label': `Lado ${lado}: posição ${e.posicao} de ${e.n}, ${zona}. Entra até a ${k}ª posição; quem já está fica até a ${ks}ª.`},
+    h('div', {class: 'ranking-trilho', 'aria-hidden': 'true'},
+      h('span', {class: 'zona entra', style: `width:${(k / n * 100).toFixed(2)}%`}),
+      h('span', {class: 'zona fica', style: `width:${((ks - k) / n * 100).toFixed(2)}%`}),
+      h('span', {class: 'zona sai'}),
+      h('span', {class: 'ranking-marca', style: `left:${((e.posicao - 0.5) / n * 100).toFixed(2)}%`})),
+    h('div', {class: 'ranking-legenda', 'aria-hidden': 'true'},
+      h('span', {}, `lado ${lado}: 1º`), h('span', {}, `entra até ${k}º · fica até ${ks}º`), h('span', {}, `${e.n}º`)));
+}
+
+// entrada e saída
+function secaoEntradaSaida(d) {
+  const s = secao('Entrada, saída e resultado');
+  const p = precoAtual(d);
+  const com = d.estrategias.filter((e) => e.lado);
+  if (!com.length) s.append(h('p', {class: 'texto'}, 'Nenhuma estratégia tem posição nesta moeda agora.'));
+  for (const e of com) {
+    const entrada = e.preco_entrada ?? e.preco_ref;
+    const mov = entrada && p ? (p / entrada - 1) * e.lado : null;
+    const replay = e.desde_modo === 'replay';
+    s.append(h('div', {class: 'det-cartao'},
+      h('div', {class: 'det-cartao-cabeca'}, h('strong', {}, e.nome), pilulaLado(e.lado)),
+      fatos([
+        ['Entrada do modelo', fmt.preco(entrada), e.desde ? `abertura das ${fmt.hora(e.desde)} de ${fmt.dia(e.desde)}${replay ? ' · antes do papel começar (reconstrução)' : ''}` : null],
+        e.desde && e.desde !== e.decisao && e.preco_ref ? ['Referência desta decisão', fmt.preco(e.preco_ref), `abertura das ${fmt.hora(e.decisao)}: o período é medido daqui`] : null,
+        ['Desde a entrada', mov == null ? '—' : h('span', {class: mov >= 0 ? 'sobe' : 'desce'}, `${mov >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(mov), 2, false)} ${mov >= 0 ? 'a favor' : 'contra'}`), `preço agora ${fmt.preco(p)}`],
+        ['Saída', 'sem alvo nem stop', h('span', {}, `revista às ${fmt.hora(e.proxima)} (`, h('span', {'data-ate': e.proxima}), `); sai se passar do ${d.k_saida}º lugar`)],
+      ])));
+  }
+  s.append(contaDemo(d), cartaoGraficoPreco(d));
+  return s;
+}
+function contaDemo(d) {
+  if (!d.conectada) return h('p', {class: 'texto apagado'}, 'Com a conta demo conectada, aqui aparecem o seu preço de entrada, o resultado aberto e o preço de liquidação.');
+  if (!d.conta || !d.conta.length) return h('p', {class: 'texto apagado'}, `Você não tem posição em ${d.moeda} no demo.`);
+  return h('div', {class: 'det-cartao'}, h('strong', {}, 'Sua posição no demo'), ...d.conta.map((c) => {
+    const pct = c.entry_price && c.qty ? c.unrealized_pnl / Math.abs(c.qty * c.entry_price) : null;
+    return fatos([
+      ['Posição', `${c.qty > 0 ? '▲ comprado' : '▼ vendido'} ${qtd(c.qty)} ${d.moeda}`, c.side !== 'BOTH' ? `lado ${c.side} (modo hedge)` : null],
+      ['Sua entrada', fmt.preco(c.entry_price), c.break_even_price ? `empata em ${fmt.preco(c.break_even_price)} (com taxas)` : null],
+      ['Resultado aberto', h('span', {class: c.unrealized_pnl >= 0 ? 'sobe' : 'desce'}, fmt.sinalUsdt(c.unrealized_pnl)), pct == null ? null : `${fmt.pct(pct, 2)} sobre a entrada · marcação ${fmt.preco(c.mark_price)}`],
+      ['Liquidação', c.liquidation_price ? fmt.preco(c.liquidation_price) : '—', 'preço em que a Binance fecha a posição'],
+    ]);
+  }));
+}
+function entradasGrafico(d) {  // uma linha por estratégia com posição; mesma entrada vira uma só
+  const out = [];
+  for (const e of d.estrategias) {
+    const preco = e.preco_entrada ?? e.preco_ref;
+    if (!e.lado || !preco) continue;
+    const igual = out.find((r) => r.preco === preco);
+    if (igual) { igual.nome += ` e ${e.nome}`; if (igual.lado !== e.lado) igual.lado = 0; }
+    else out.push({nome: e.nome, preco, lado: e.lado, ts: e.desde ?? e.decisao});
+  }
+  return out;
+}
+function cartaoGraficoPreco(d) {
+  const caixa = h('div', {class: 'grafico-caixa', id: 'g-preco'});
+  const numeros = h('details', {class: 'numeros'});
+  const seg = segmentado([['3d', '3 dias'], ['30d', '30 dias']], st.detalhe.faixa, (v) => {
+    st.detalhe.faixa = v; graficoPreco(caixa, d, v); tabelaPreco(numeros, d, v);
+  });
+  tabelaPreco(numeros, d, st.detalhe.faixa);
+  return h('div', {class: 'det-cartao'},
+    h('div', {class: 'det-cartao-cabeca'}, h('strong', {}, `Preço de ${d.moeda}`), seg),
+    h('div', {class: 'legenda', id: 'g-preco-legenda', 'aria-hidden': 'true'}),  // o gráfico preenche
+    caixa, numeros);
+}
+function tabelaPreco(box, d, faixa) {
+  const pts = faixa === '3d' ? d.precos.slice(-72) : d.precos;
+  box.replaceChildren(h('summary', {}, 'Ver os números'));
+  if (pts.length < 2) return;
+  let lo = pts[0], hi = pts[0];
+  for (const p of pts) { if (p[1] < lo[1]) lo = p; if (p[1] > hi[1]) hi = p; }
+  const linha = (rot, p) => h('tr', {}, h('td', {}, rot), h('td', {}, fmt.diaHora(p[0])), h('td', {}, fmt.preco(p[1])));
+  box.append(h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Quando'), h('th', {}, 'Preço'))),
+    h('tbody', {}, linha('Início', pts[0]), linha('Mínimo', lo), linha('Máximo', hi), linha('Agora', pts.at(-1)),
+      h('tr', {}, h('td', {}, 'Variação'), h('td', {}, faixa === '3d' ? '3 dias' : '30 dias'), h('td', {}, fmt.pct(pts.at(-1)[1] / pts[0][1] - 1, 2))))));
+}
+
+// funding
+function secaoFunding(d) {
+  const s = secao('Funding');
+  const f = d.funding;
+  if (!f) { s.append(h('p', {class: 'texto apagado'}, 'Sem dados de funding para esta moeda agora.')); return s; }
+  const l = d.linha, lado = l?.peso ? Math.sign(l.peso) : 0;
+  const itens = [
+    ['Taxa da próxima cobrança', fmt.pct(f.taxa, 4), h('span', {}, `a cada ${f.intervalo_h} h · às ${fmt.hora(f.proximo)} (`, h('span', {'data-ate': f.proximo}), ')')],
+    ['Quem paga', f.taxa > 0 ? 'comprado paga vendido' : f.taxa < 0 ? 'vendido paga comprado' : 'ninguém', 'a taxa vale sobre o valor da posição'],
+  ];
+  if (lado && l.alvo_usdt) {
+    const porCobranca = -lado * f.taxa * Math.abs(l.alvo_usdt);
+    itens.push(['Na posição-alvo', `${porCobranca >= 0 ? 'recebe' : 'paga'} ${fmt.usdt(Math.abs(porCobranca))}`,
+      `por cobrança, ${lado > 0 ? 'comprada' : 'vendida'} em ${fmt.usdt(Math.abs(l.alvo_usdt))} · ${fmt.pct(Math.abs(f.taxa) * 24 / f.intervalo_h, 3, false)} ao dia, se a taxa ficar igual`]);
+  }
+  const usada = d.estrategias.find((e) => e.feature === 'funding_72h' && e.valor != null);
+  if (usada) itens.push(['Usado no ranking', fmt.pct(usada.valor, 3), `soma das 72 h antes da decisão das ${fmt.hora(usada.decisao)}`]);
+  s.append(fatos(itens));
+  const fimJanela = usada?.decisao ?? d.estrategias.find((e) => e.feature === 'funding_72h')?.decisao ?? d.agora;
+  const caixa = h('div', {class: 'grafico-caixa', id: 'g-funding', 'data-fim': fimJanela});
+  s.append(h('div', {class: 'det-cartao'},
+    h('div', {class: 'det-cartao-cabeca'}, h('strong', {}, 'Funding cobrado nos últimos 7 dias'), h('span', {class: 'det-cartao-hora'}, 'por cobrança')),
+    h('div', {class: 'legenda', 'aria-hidden': 'true'},
+      h('span', {}, h('i', {class: 'chave-barra'}), `72 h antes da decisão das ${fmt.hora(fimJanela)}`),
+      h('span', {}, h('i', {class: 'chave-barra fora'}), 'antes disso')),
+    caixa, tabelaFunding(d, fimJanela)));
+  return s;
+}
+function tabelaFunding(d, fim) {
+  const linhas = (d.funding?.historico || []).filter(([t]) => t >= fim - 72 * HORA && t < fim);
+  const soma = linhas.reduce((t, [, r]) => t + r, 0);
+  return h('details', {class: 'numeros'}, h('summary', {}, 'Ver os números'),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Cobrança (72 h da decisão)'), h('th', {}, 'Taxa'))),
+      h('tbody', {}, ...linhas.map(([t, r]) => h('tr', {}, h('td', {}, fmt.diaHora(t)), h('td', {}, fmt.pct(r, 4)))),
+        h('tr', {}, h('td', {}, h('strong', {}, 'Soma')), h('td', {}, h('strong', {}, fmt.pct(soma, 4)))))));
+}
+
+// o que esperar
+function secaoEsperar(d) {
+  const s = secao('O que esperar');
+  s.append(h('p', {class: 'texto'}, 'O modelo não define preço-alvo, stop nem ganho por moeda. Cada estratégia aposta no conjunto das suas 10 posições (5 compradas e 5 vendidas), e o ganho esperado é o dessa carteira, medido no backtest de 2023 a 2026, já com custos.'));
+  const com = d.estrategias.filter((e) => e.lado && e.media != null);
+  for (const e of com) {
+    const cap = e.capital_estrategia, n = Math.round(30 * 24 / e.horizonte_h);
+    const m = e.media * n, dp = e.dp * Math.sqrt(n);
+    s.append(h('div', {class: 'det-cartao'}, h('strong', {}, e.nome),
+      fatos([
+        [`Por período de ${e.horizonte_h} h`, fmt.pct(e.media, 3), `variação típica ±${fmt.pct(e.dp, 2, false)} · com ${fmt.usdt(cap)} na estratégia: média ${fmt.sinalUsdt(e.media * cap)}`],
+        [`Em 30 dias (${n} períodos)`, fmt.pct(m, 1), `faixa típica de ${fmt.pct(m - dp, 1)} a ${fmt.pct(m + dp, 1)} · ${fmt.sinalUsdt((m - dp) * cap)} a ${fmt.sinalUsdt((m + dp) * cap)}`],
+      ]),
+      h('p', {class: 'texto apagado'}, 'A média é pequena perto da variação: o resultado aparece depois de muitos períodos, não em um só.')));
+  }
+  if (!com.length) s.append(h('p', {class: 'texto apagado'}, 'Nenhuma estratégia tem posição nesta moeda.'));
+  s.append(h('p', {class: 'nota'}, 'Resultado de backtest não garante o futuro. O acompanhamento em papel (cripto acompanhamento) compara o resultado real com essa faixa.'));
+  return s;
+}
+
+function atualizaDetalheAoVivo(d) {
+  const det = st.detalhe;
+  if (!det?.dados) return;
+  const l = d.linhas.find((x) => x.ativo === det.ativo);
+  if (l) {
+    det.dados.linha = l;
+    const el = $('det-preco');
+    if (el) {
+      const antes = el.dataset.v === '' ? null : +el.dataset.v;
+      el.textContent = fmt.preco(l.preco); el.dataset.v = l.preco ?? '';
+      if (antes != null && l.preco != null && antes !== l.preco) pisca(el, l.preco > antes ? 'sobe' : 'desce');
+    }
+    const box = $('det-acao');
+    if (box) preencheAcao(box, l, d);
+  }
+  const ultima = Math.max(0, ...det.dados.estrategias.map((e) => e.decisao));
+  if (d.decisao && d.decisao > ultima) carregaDetalhe(det.ativo);  // saiu decisão nova
+}
+
+// ---------- gráficos ----------
+function maisPerto(pts, t) {
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][0] < t) lo = m; else hi = m; }
+  return Math.abs(pts[lo][0] - t) <= Math.abs(pts[hi][0] - t) ? lo : hi;
+}
+function marcas(min, max, n = 4) {
+  const amp = max - min || Math.abs(max) || 1;
+  const bruto = amp / n, mag = 10 ** Math.floor(Math.log10(bruto)), r = bruto / mag;
+  const passo = (r >= 7.5 ? 10 : r >= 3.5 ? 5 : r >= 1.5 ? 2 : 1) * mag;
+  const out = [];
+  for (let v = Math.ceil(min / passo) * passo; v <= max + passo * 1e-9; v += passo) out.push(+v.toPrecision(12));
+  return out;
+}
+function mostraDica(x, y, partes) {
+  const el = $('dica');
+  el.replaceChildren(...partes);
+  el.hidden = false;
+  const w = el.offsetWidth, hh = el.offsetHeight;
+  let left = x + 14, top = y - hh - 12;
+  if (left + w > innerWidth - 8) left = x - w - 14;
+  if (top < 8) top = y + 14;
+  el.style.left = Math.max(8, left) + 'px'; el.style.top = Math.min(innerHeight - hh - 8, top) + 'px';
+}
+function escondeDica() { $('dica').hidden = true; }
+function desenhaGraficos(d) {
+  const p = $('g-preco'), f = $('g-funding');
+  if (p) graficoPreco(p, d, st.detalhe?.faixa || '3d');
+  if (f) graficoFunding(f, d, +f.dataset.fim);
+}
+let redesenho, larguraCorpo = 0;
+new ResizeObserver(([entrada]) => {  // só a largura importa (a altura muda com o conteúdo)
+  const largura = Math.round(entrada.contentRect.width);
+  if (largura === larguraCorpo) return;
+  larguraCorpo = largura;
+  clearTimeout(redesenho);
+  redesenho = setTimeout(() => { if (st.detalhe?.dados && !$('detalhe').hidden) desenhaGraficos(st.detalhe.dados); }, 120);
+}).observe($('detalhe-corpo'));
+
+function graficoPreco(caixa, d, faixa) {
+  const pts = faixa === '3d' ? d.precos.slice(-72) : d.precos;
+  caixa.replaceChildren();
+  escondeDica();
+  const legenda = $('g-preco-legenda');
+  if (pts.length < 2) {
+    legenda?.replaceChildren();
+    caixa.append(h('p', {class: 'grafico-vazio'}, 'Sem preços para mostrar.'));
+    return;
+  }
+  const x0 = pts[0][0], x1 = pts.at(-1)[0];
+  let lo = Infinity, hi = -Infinity;
+  for (const [, v] of pts) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  // entrada longe dos preços do período não estica a escala: vira um aviso numa faixa fora do gráfico
+  const amp = hi - lo || Math.abs(hi) * 0.01;
+  const refs = entradasGrafico(d), naEscala = [], acima = [], abaixo = [];
+  for (const r of refs) (r.preco > hi + 0.35 * amp ? acima : r.preco < lo - 0.35 * amp ? abaixo : naEscala).push(r);
+  for (const r of naEscala) { lo = Math.min(lo, r.preco); hi = Math.max(hi, r.preco); }
+  const FAIXA = 16;  // altura de cada aviso de entrada fora do gráfico
+  const W = Math.max(260, Math.floor(caixa.clientWidth)), H = 210 + FAIXA * (acima.length + abaixo.length);
+  const m = {t: acima.length ? 9 + FAIXA * acima.length : 18, r: 76, b: 26 + FAIXA * abaixo.length, l: 2};
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const folga = (hi - lo) * 0.1 || Math.abs(hi) * 0.01 || 1;
+  lo -= folga; hi += folga;
+  const X = (t) => m.l + (t - x0) / (x1 - x0) * pw, Y = (v) => m.t + (hi - v) / (hi - lo) * ph;
+  const svg = sv('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'grafico', 'aria-hidden': 'true'});
+  caixa.append(svg);
+  const ultimo = pts.at(-1);
+  for (const v of marcas(lo, hi, 4)) {
+    svg.append(sv('line', {x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v), class: 'g-grade'}));
+    if (Math.abs(Y(v) - Y(ultimo[1])) > 16) svg.append(sv('text', {x: m.l + pw + 10, y: Y(v) + 4, class: 'g-eixo'}, fmt.preco(v)));
+  }
+  const passo = faixa === '3d' ? DIA : 7 * DIA, meiaNoite = 3 * HORA;  // 00:00 em Brasília = 03:00 UTC
+  for (let t = Math.ceil((x0 - meiaNoite) / passo) * passo + meiaNoite; t <= x1; t += passo) {
+    if (X(t) < m.l + 18 || X(t) > m.l + pw - 18) continue;
+    svg.append(sv('line', {x1: X(t), x2: X(t), y1: m.t + ph, y2: m.t + ph + 4, class: 'g-grade'}));
+    svg.append(sv('text', {x: X(t), y: H - 6, class: 'g-eixo', 'text-anchor': 'middle'}, fmt.dia(t)));
+  }
+  const caminho = pts.map(([t, v], i) => `${i ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
+  svg.append(sv('path', {d: `${caminho}L${X(x1).toFixed(1)} ${m.t + ph}L${X(x0).toFixed(1)} ${m.t + ph}Z`, class: 'g-area'}));
+  const decisao = Math.max(0, ...d.estrategias.map((e) => e.decisao));
+  const comDecisao = decisao >= x0 && decisao <= x1;
+  if (comDecisao) {
+    const xd = X(decisao), direita = xd > m.l + pw - 96;
+    svg.append(sv('line', {x1: xd, x2: xd, y1: m.t, y2: m.t + ph, class: 'g-marca'}));
+    svg.append(sv('text', {x: direita ? xd - 5 : xd + 5, y: m.t + 10, class: 'g-eixo g-halo', 'text-anchor': direita ? 'end' : 'start'}, `decisão ${fmt.hora(decisao)}`));
+  }
+  svg.append(sv('path', {d: caminho, class: 'g-linha'}));
+  // rótulo acima da linha; se a linha de cima quase encosta (ou falta espaço no topo), vai embaixo
+  const linhas = naEscala.map((r) => ({...r, y: Y(r.preco)})).sort((a, b) => a.y - b.y);
+  let ultimaY = -Infinity;
+  linhas.forEach((r, i) => {
+    svg.append(sv('line', {x1: m.l, x2: m.l + pw, y1: r.y, y2: r.y, class: 'g-ref'}));
+    const colada = i > 0 && r.y - linhas[i - 1].y < 16;
+    let ty = colada || r.y - m.t < 18 ? r.y + 15 : r.y - 7;
+    if (ty - ultimaY < 14) ty = ultimaY + 14;  // rótulos não se encostam
+    ultimaY = ty;
+    svg.append(sv('text', {x: m.l + 6, y: ty, class: 'g-ref-texto g-halo'}, `entrada ${r.nome} ${fmt.preco(r.preco)}`));
+    if (r.ts >= x0 && r.ts <= x1) {
+      const j = maisPerto(pts, r.ts);
+      svg.append(sv('circle', {cx: X(pts[j][0]), cy: Y(pts[j][1]), r: 4, class: 'g-ponto'}));
+    }
+  });
+  const aviso = (r, sobe, y) => {  // fora do gráfico: texto na faixa de cima ou de baixo, encurtado se não couber
+    const el = sv('text', {x: m.l + 6, y, class: 'g-ref-texto'},
+      `${sobe ? '▲' : '▼'} entrada ${r.nome} ${fmt.preco(r.preco)} · ${sobe ? 'acima' : 'abaixo'} do gráfico`);
+    svg.append(el);
+    if (el.getComputedTextLength() > W - m.l - 8) el.textContent = `${sobe ? '▲' : '▼'} ${r.nome} ${fmt.preco(r.preco)}`;
+  };
+  acima.forEach((r, i) => aviso(r, true, 12 + FAIXA * i));
+  abaixo.forEach((r, i) => aviso(r, false, m.t + ph + 15 + FAIXA * i));
+  legenda?.replaceChildren(
+    h('span', {}, h('i', {class: 'chave-linha'}), 'preço, 1 h por ponto'),
+    ...naEscala.map((r) => h('span', {}, h('i', {class: 'chave-tracejada'}), `entrada ${r.nome} ${fmt.preco(r.preco)}`)),
+    comDecisao ? h('span', {}, h('i', {class: 'chave-marca'}), `decisão das ${fmt.hora(decisao)}`) : '');
+  svg.append(sv('circle', {cx: X(ultimo[0]), cy: Y(ultimo[1]), r: 4, class: 'g-ponto'}));
+  const etiqueta = sv('g', {class: 'g-etiqueta'});
+  const texto = sv('text', {x: m.l + pw + 10, y: Y(ultimo[1]) + 4}, fmt.preco(ultimo[1]));
+  const fundo = sv('rect', {x: m.l + pw + 4, y: Y(ultimo[1]) - 10, height: 20, rx: 6});
+  etiqueta.append(fundo, texto); svg.append(etiqueta);
+  fundo.setAttribute('width', Math.ceil(texto.getComputedTextLength()) + 12);
+
+  const cruz = sv('line', {class: 'g-cruz', y1: m.t, y2: m.t + ph, visibility: 'hidden'});
+  const foco = sv('circle', {r: 4.5, class: 'g-ponto', visibility: 'hidden'});
+  svg.append(cruz, foco);
+  const leitor = h('span', {class: 'so-leitor', 'aria-live': 'polite'});
+  caixa.append(leitor);
+  let atual = pts.length - 1;
+  const mostra = (i, anunciar) => {
+    atual = i;
+    const [t, v] = pts[i], x = X(t), y = Y(v);
+    cruz.setAttribute('x1', x); cruz.setAttribute('x2', x); cruz.setAttribute('visibility', 'visible');
+    foco.setAttribute('cx', x); foco.setAttribute('cy', y); foco.setAttribute('visibility', 'visible');
+    const partes = [h('strong', {}, fmt.preco(v)), h('span', {}, fmt.diaHora(t))];
+    for (const r of refs) {  // vendido ganha quando o preço cai
+      const dif = v / r.preco - 1, efeito = r.lado ? (r.lado * dif >= 0 ? ' (a favor)' : ' (contra)') : '';
+      partes.push(h('span', {}, `vs entrada ${r.nome}: ${fmt.pct(dif, 2)}${efeito}`));
+    }
+    const r = svg.getBoundingClientRect(), esc = r.width / W;
+    mostraDica(r.left + x * esc, r.top + y * esc, partes);
+    if (anunciar) leitor.textContent = `${fmt.diaHora(t)}: ${fmt.preco(v)}`;
+  };
+  const some = () => { cruz.setAttribute('visibility', 'hidden'); foco.setAttribute('visibility', 'hidden'); escondeDica(); };
+  svg.addEventListener('pointermove', (ev) => {
+    const r = svg.getBoundingClientRect(), xv = (ev.clientX - r.left) * W / r.width;
+    mostra(maisPerto(pts, x0 + (xv - m.l) / pw * (x1 - x0)));
+  });
+  svg.addEventListener('pointerleave', some);
+  caixa.tabIndex = 0;
+  caixa.setAttribute('role', 'group');
+  caixa.setAttribute('aria-label', `Gráfico do preço de ${d.moeda} em ${faixa === '3d' ? '3' : '30'} dias: de ${fmt.preco(pts[0][1])} para ${fmt.preco(ultimo[1])}. Use as setas para percorrer.`);
+  caixa.onfocus = () => mostra(atual, true);
+  caixa.onblur = some;
+  caixa.onkeydown = (ev) => {
+    const salto = {ArrowLeft: -1, ArrowRight: 1, PageUp: -24, PageDown: 24}[ev.key];
+    if (salto) { ev.preventDefault(); mostra(Math.min(pts.length - 1, Math.max(0, atual + salto)), true); }
+    else if (ev.key === 'Home' || ev.key === 'End') { ev.preventDefault(); mostra(ev.key === 'Home' ? 0 : pts.length - 1, true); }
+  };
+}
+
+function barraArredondada(x, y0, y1, w) {  // 4px de raio só na ponta do dado, reto na base
+  const alt = Math.abs(y1 - y0), r = Math.min(4, w / 2, alt);
+  if (alt < 0.5) return '';
+  const s = y1 < y0 ? 1 : -1;
+  return `M${x} ${y0}V${y1 + s * r}Q${x} ${y1} ${x + r} ${y1}H${x + w - r}Q${x + w} ${y1} ${x + w} ${y1 + s * r}V${y0}Z`;
+}
+function graficoFunding(caixa, d, fim) {
+  const f = d.funding, rows = f?.historico || [];
+  caixa.replaceChildren();
+  if (!rows.length) { caixa.append(h('p', {class: 'grafico-vazio'}, 'Sem cobranças nos últimos 7 dias.')); return; }
+  const W = Math.max(260, Math.floor(caixa.clientWidth)), H = 170, m = {t: 24, r: 76, b: 26, l: 2};
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const x1 = d.agora, x0 = x1 - 7 * DIA, ini = fim - 72 * HORA;
+  let lo = 0, hi = 0;
+  for (const [, r] of rows) { lo = Math.min(lo, r); hi = Math.max(hi, r); }
+  if (lo === hi) hi = 0.0001;
+  const folga = (hi - lo) * 0.15; lo -= lo < 0 ? folga : 0; hi += hi > 0 ? folga : 0;
+  const X = (t) => m.l + (t - x0) / (x1 - x0) * pw, Y = (v) => m.t + (hi - v) / (hi - lo) * ph;
+  const vaga = pw * (f.intervalo_h * HORA) / (x1 - x0), bw = Math.max(1, Math.min(24, vaga - 2));
+  const svg = sv('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'grafico', 'aria-hidden': 'true'});
+  caixa.append(svg);
+  const a = Math.max(m.l, X(ini)), b = Math.min(m.l + pw, X(fim));
+  if (b > a) svg.append(sv('rect', {x: a, y: m.t, width: b - a, height: ph, class: 'g-faixa'}));
+  for (const v of marcas(lo, hi, 3)) {
+    if (Math.abs(v) < 1e-12) continue;
+    svg.append(sv('line', {x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v), class: 'g-grade'}));
+    svg.append(sv('text', {x: m.l + pw + 10, y: Y(v) + 4, class: 'g-eixo'}, fmt.pct(v, 3)));
+  }
+  svg.append(sv('line', {x1: m.l, x2: m.l + pw, y1: Y(0), y2: Y(0), class: 'g-zero'}));
+  svg.append(sv('text', {x: m.l + pw + 10, y: Y(0) + 4, class: 'g-eixo'}, '0%'));
+  for (let t = Math.ceil((x0 - 3 * HORA) / DIA) * DIA + 3 * HORA; t <= x1; t += DIA) {
+    if (X(t) < m.l + 18 || X(t) > m.l + pw - 18) continue;
+    svg.append(sv('text', {x: X(t), y: H - 6, class: 'g-eixo', 'text-anchor': 'middle'}, fmt.dia(t)));
+  }
+  const dentro = rows.filter(([t]) => t >= ini && t < fim);
+  const soma = dentro.reduce((s, [, r]) => s + r, 0);
+  if (b > a) svg.append(sv('text', {x: b - 4, y: m.t - 8, class: 'g-eixo', 'text-anchor': 'end'}, `soma nas 72 h: ${fmt.pct(soma, 3)}`));
+  const barras = [];
+  for (const [t, r] of rows) {
+    if (t < x0) continue;
+    const cls = 'g-barra' + (t >= ini && t < fim ? '' : ' fora');
+    const caminho = barraArredondada(X(t) - bw / 2, Y(0), Y(r), bw);
+    const el = caminho ? sv('path', {d: caminho, class: cls}) : sv('rect', {x: X(t) - bw / 2, y: Y(0) - 0.5, width: bw, height: 1, class: cls});
+    svg.append(el);
+    barras.push([t, r, el]);
+  }
+  for (const [t, r, el] of barras) {  // alvo do mouse: a vaga inteira, maior que a barra
+    const alvo = sv('rect', {x: X(t) - Math.max(vaga, 10) / 2, y: m.t, width: Math.max(vaga, 10), height: ph, class: 'g-alvo'});
+    alvo.addEventListener('pointerenter', () => {
+      caixa.classList.add('ativo'); el.classList.add('realce');
+      const rr = svg.getBoundingClientRect(), esc = rr.width / W;
+      mostraDica(rr.left + X(t) * esc, rr.top + Y(r) * esc, [h('strong', {}, fmt.pct(r, 4)), h('span', {}, fmt.diaHora(t)),
+        h('span', {}, t >= ini && t < fim ? 'entra no ranking da decisão' : 'fora das 72 h da decisão')]);
+    });
+    alvo.addEventListener('pointerleave', () => { caixa.classList.remove('ativo'); el.classList.remove('realce'); escondeDica(); });
+    svg.append(alvo);
+  }
+}
+
+function segmentado(opcoes, atual, aoMudar) {
+  const box = h('div', {class: 'segmentado', role: 'group', 'aria-label': 'Período do gráfico'});
+  const ind = h('span', {class: 'indicador', 'aria-hidden': 'true'});
+  const botoes = opcoes.map(([v, rot]) => {
+    const b = h('button', {type: 'button', 'aria-pressed': String(v === atual)}, rot);
+    b.addEventListener('click', () => {
+      if (b.getAttribute('aria-pressed') === 'true') return;
+      botoes.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      move(); aoMudar(v);
+    });
+    return b;
+  });
+  box.append(ind, ...botoes);
+  function move() {
+    const b = botoes.find((x) => x.getAttribute('aria-pressed') === 'true');
+    if (!b || !box.isConnected) return;
+    const rb = box.getBoundingClientRect(), r = b.getBoundingClientRect(), esc = box.offsetWidth ? rb.width / box.offsetWidth : 1;
+    ind.style.width = `${r.width / esc}px`;
+    ind.style.transform = `translate(${(r.left - rb.left) / esc}px, -50%)`;
+    if (!box.classList.contains('pronto')) requestAnimationFrame(() => box.classList.add('pronto'));
+  }
+  new ResizeObserver(move).observe(box);
+  document.fonts?.ready.then(move);
+  return box;
+}
+
+// ---------- tema, sempre na frente, ping ----------
+function aplicaTema(tema) {
+  document.documentElement.dataset.theme = tema;
+  const b = $('tema');
+  b.replaceChildren(icone(tema === 'dark' ? 'sol' : 'lua'));
+  b.setAttribute('aria-label', tema === 'dark' ? 'Usar tema claro' : 'Usar tema escuro');
+  b.title = b.getAttribute('aria-label');
+}
+$('tema').addEventListener('click', () => {
+  const novo = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('tema', novo); aplicaTema(novo);
+});
+let fixo = localStorage.getItem('fixo') !== '0';
+async function aplicaFixo(tentativa = 0) {
+  $('fixar').setAttribute('aria-pressed', String(fixo));
+  try {
+    const r = await api('topo', {on: fixo ? '1' : '0'});
+    if (!r.ok && tentativa < 5) setTimeout(() => aplicaFixo(tentativa + 1), 1000);
+  } catch { /* o servidor some quando a janela fecha */ }
+}
+$('fixar').addEventListener('click', () => { fixo = !fixo; localStorage.setItem('fixo', fixo ? '1' : '0'); aplicaFixo(); aviso(fixo ? 'Sempre na frente: ligado' : 'Sempre na frente: desligado'); });
+$('fixar').replaceChildren(icone('fixar'));
+$('detalhe-fechar').replaceChildren(icone('fechar'));
+$('detalhe-fechar').addEventListener('click', fecharDetalhe);
+$('iniciar').addEventListener('click', () => (st.rodando ? parar() : iniciar()));
+$('iniciar-vazio').addEventListener('click', iniciar);
+for (const el of document.querySelectorAll('[data-icone]')) {
+  const nome = el.dataset.icone;
+  if (el.classList.contains('kpi-rotulo')) el.prepend(icone(nome, 'icone mini'));
+  else if (el.classList.contains('icone') || el.classList.contains('vazio-icone')) el.innerHTML = ICONES[nome];
+}
+aplicaTema(localStorage.getItem('tema') || 'dark');
+botaoIniciar();
+aplicaFixo();
+setInterval(() => {  // sinal de vida; e confere o 'sempre na frente' (só age se o Windows tirou)
+  api('ping').catch(() => {});
+  if (fixo) aplicaFixo(5);
+}, 10000);
+// fechou a janela: avisa o servidor para sair logo (num F5 a página volta e ele continua)
+addEventListener('pagehide', () => navigator.sendBeacon(`/api/sair?${new URLSearchParams({t: TOKEN})}`));
+if (PARAMS.get('iniciar') === '1') iniciar();
+</script>
+</body>
+</html>

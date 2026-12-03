@@ -1,11 +1,14 @@
-"""Janela da carteira cripto, para deixar na frente do app da Binance.
+"""Janela da carteira cripto, para deixar ao lado do app da Binance.
 
-Iniciar: lê a decisão oficial no diário (e toma a da hora, se ainda faltar), busca os
-preços de agora e as suas posições na conta demo, e mostra o que falta executar. Atualiza
-a cada 30 s até Parar. Duplo clique numa linha copia a quantidade da ordem.
+Abre o Edge em modo aplicativo (uma janela sem barra de endereço) numa página servida por
+este script em 127.0.0.1. Iniciar: lê a decisão oficial no diário (e toma a da hora, se a
+tarefa agendada não tiver tomado), busca os preços de agora e as suas posições na conta
+demo, e mostra o que falta executar. Atualiza a cada 5 s até Parar. Clicar numa moeda
+mostra o porquê da decisão, os preços de entrada, o funding e a regra de saída. Fechar a
+janela encerra o script.
 
 A estratégia só muda às 22h, 06h e 14h (Brasília). Entre esses horários a janela mostra a
-última decisão oficial, com quantidades no preço do momento.
+última decisão oficial, com as quantidades no preço do momento.
 
     uv run python scripts/iniciar.py cripto janela
     uv run python scripts/iniciar.py cripto janela --capital 5000   # em vez do saldo do demo
@@ -18,21 +21,31 @@ criada em demo.binance.com). Sem chave, a janela mostra as ordens sem conferir p
 from __future__ import annotations
 
 import argparse
-import contextlib
+import ctypes
+import json
 import math
-import queue
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
 import threading
 import time
-import tkinter as tk
 import traceback
-from dataclasses import dataclass, field
+import webbrowser
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
-from tkinter import ttk
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import duckdb
 
 from neural_finance.config import git_version, read_env, resolve
 from neural_finance.journal.store import Journal
+from neural_finance.live.asset import Reason, explain
 from neural_finance.live.carteira import (
     Run,
     SignalsConfig,
@@ -45,35 +58,61 @@ from neural_finance.live.carteira import (
 from neural_finance.live.orders import OrderLine, plan_orders
 from neural_finance.venues.binance.config import CryptoConfig, load_crypto_config
 from neural_finance.venues.binance.live import (
+    HOUR_MS,
     AccountError,
     Market,
     Rest,
     SignedRest,
     fetch_equity,
+    fetch_funding,
+    fetch_funding_intervals,
+    fetch_funding_now,
+    fetch_klines,
     fetch_market,
+    fetch_position_details,
     fetch_positions,
     fetch_prices,
     server_time_ms,
 )
 
-BRT = timedelta(hours=-3)
-FONT = "Segoe UI"
-REFRESH_MS = 30_000
+PAGE = Path(__file__).with_name("janela.html")
+TITLE = "Carteira cripto | neural-finance"  # começo do <title> da página: acha a janela
+PORT = 8765  # fixa: o Edge guarda tamanho, posição e tema da janela por endereço
 MARKET_TTL_S = 600  # regras de ordem e lista de pares: recarrega a cada 10 min
+DECISION_TTL_S = 60  # o diário é relido a cada minuto; preços e conta, a cada atualização
+IDLE_EXIT_S = 45  # sem sinal da janela por esse tempo: ela foi fechada (ou travou)
+CLOSE_GRACE_S = 12  # depois do aviso de fechar; maior que o ping (10 s), para um F5 não derrubar
 TASK_GRACE = timedelta(minutes=10)  # a janela só decide se a tarefa agendada não decidiu antes
-COLORS = {"comprar": "#1e8e3e", "vender": "#c62828", "reduzir": "#e65100", "fechar": "#e65100",
-          "ok": "#757575", "abaixo do mínimo": "#9e9e9e", "sem par": "#9e9e9e"}  # fmt: skip
-COLUMNS = (("symbol", "Moeda", 120), ("status", "Situação", 130), ("order", "Falta (qtd)", 110),
-           ("order_usdt", "Falta USDT", 90), ("target", "Alvo (qtd)", 100),
-           ("held", "Na conta", 100), ("price", "Preço", 90))  # fmt: skip
+CHART_DAYS = 30
+FUNDING_DAYS = 7
+BRT = timedelta(hours=-3)
+NAMES = {"funding_8h": "Funding 8h", "funding_24h": "Funding 24h",
+         "momentum_30d_8h": "Momentum 30d"}  # fmt: skip
+SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
 
 
-def brt(ts: datetime, fmt: str = "%H:%M") -> str:
-    return (ts + BRT).strftime(fmt)
+def brt(ts: datetime) -> str:
+    return (ts + BRT).strftime("%H:%M")
 
 
-def num(x: float | None, fmt: str = "g") -> str:
-    return "-" if x is None or math.isnan(x) else format(x, fmt)
+def to_dt(ms: int) -> datetime:
+    return datetime.fromtimestamp(ms / 1000, UTC).replace(tzinfo=None)
+
+
+def epoch_ms(ts: datetime) -> int:
+    return int(ts.replace(tzinfo=UTC).timestamp() * 1000)
+
+
+def finite(x: float | None) -> float | None:
+    return float(x) if x is not None and math.isfinite(x) else None
+
+
+def base_asset(symbol: str) -> str:
+    return symbol.removesuffix("USDT")
+
+
+def name(strategy: str) -> str:
+    return NAMES.get(strategy, strategy)
 
 
 @dataclass
@@ -86,11 +125,14 @@ class Snapshot:
     capital: float
     capital_source: str
     account: str  # situação da conta demo
+    connected: bool
+    prices_from: str
+    specs: dict[str, tuple[float, float]]  # ativo → (passo do lote, ordem mínima em USDT)
     notes: list[str] = field(default_factory=list)
 
 
 class Worker:
-    """Tudo o que usa rede ou diário. Roda fora da thread da janela."""
+    """Tudo o que usa rede ou diário. Uma chamada por vez: o servidor segura a trava."""
 
     def __init__(self, cfg: SignalsConfig, data: CryptoConfig, capital: float | None):
         self.cfg, self.data, self.capital = cfg, data, capital
@@ -98,7 +140,10 @@ class Worker:
         self.exec_rest = Rest(data.demo_rest_url)
         key, secret = read_env("BINANCE_DEMO_API_KEY"), read_env("BINANCE_DEMO_API_SECRET")
         self.account = SignedRest(data.demo_rest_url, key, secret) if key and secret else None
+        self.last: Snapshot | None = None
         self._markets: dict[str, tuple[float, Market]] = {}
+        self._decided: tuple[float, list[Run], dict[str, datetime], list[str]] | None = None
+        self._intervals: tuple[float, dict[str, int]] | None = None
         self._synced = False
 
     def market(self, rest: Rest) -> Market:
@@ -108,49 +153,71 @@ class Worker:
             self._markets[rest.base_url] = cached
         return cached[1]
 
+    def funding_interval(self, symbol: str) -> int:
+        if self._intervals is None or time.monotonic() - self._intervals[0] > 3600:
+            self._intervals = (time.monotonic(), fetch_funding_intervals(self.rest))
+        return self._intervals[1].get(symbol, 8)
+
+    # decisões
+
     def decisions(self, now_ms: int, notes: list[str]) -> tuple[list[Run], dict[str, datetime]]:
-        cfg = self.cfg
-        now = datetime.fromtimestamp(now_ms / 1000, UTC).replace(tzinfo=None)
+        cached = self._decided
+        if cached is not None and time.monotonic() - cached[0] < DECISION_TTL_S:
+            notes.extend(cached[3])
+            return cached[1], cached[2]
+        fresh: list[str] = []
         try:
-            with Journal.open(resolve(cfg.journal), wait_s=5) as journal:
-                runs, pending, waiting = official_runs(journal, cfg, now)
-                delay = timedelta(minutes=cfg.run_delay_minutes)
-                after = delay + TASK_GRACE  # a tarefa agendada tem a preferência
-                due = [n for n in pending if now >= slot_at(
-                    now, cfg.strategies[n].horizon_h, cfg.rebalance_hour) + after]  # fmt: skip
-                if due:  # a tarefa agendada não rodou (computador dormindo?): decide aqui
-                    notes.append(f"decisão da hora tomada pela janela: {', '.join(due)}")
-                    decide_now(cfg, journal, self.rest, self.market(self.rest), now_ms,
-                               git_version())  # fmt: skip
-                    runs, pending, waiting = official_runs(journal, cfg, now)
-                for n in pending:
-                    tau = slot_at(now, cfg.strategies[n].horizon_h, cfg.rebalance_hour)
-                    notes.append(f"{n}: decisão das {brt(tau)} sai às {brt(tau + delay)}"
-                                 " pela tarefa agendada")  # fmt: skip
+            runs, waiting = self._read_journal(now_ms, fresh)
         except duckdb.IOException:
-            notes.append("diário em uso pela tarefa agendada; tento de novo em 30 s")
-            return [], {}
+            notes.append("o diário está em uso pela tarefa agendada; mostro a última leitura")
+            return (cached[1], cached[2]) if cached else ([], {})
+        self._decided = (time.monotonic(), runs, waiting, fresh)
+        notes.extend(fresh)
         return runs, waiting
+
+    def _read_journal(self, now_ms: int, notes: list[str]) -> tuple[list[Run], dict[str, datetime]]:
+        cfg = self.cfg
+        now = to_dt(now_ms)
+        with Journal.open(resolve(cfg.journal), wait_s=5) as journal:
+            runs, pending, waiting = official_runs(journal, cfg, now)
+            delay = timedelta(minutes=cfg.run_delay_minutes)
+            after = delay + TASK_GRACE  # a tarefa agendada tem a preferência
+            due = [n for n in pending if now >= slot_at(
+                now, cfg.strategies[n].horizon_h, cfg.rebalance_hour) + after]  # fmt: skip
+            if due:  # a tarefa agendada não rodou (computador dormindo?): decide aqui
+                names = ", ".join(map(name, due))
+                notes.append(f"a decisão da hora foi tomada pela janela ({names}): "
+                             "a tarefa agendada não rodou")  # fmt: skip
+                decide_now(cfg, journal, self.rest, self.market(self.rest), now_ms,
+                           git_version())  # fmt: skip
+                runs, pending, waiting = official_runs(journal, cfg, now)
+            for n in pending:
+                tau = slot_at(now, cfg.strategies[n].horizon_h, cfg.rebalance_hour)
+                notes.append(f"{name(n)}: a decisão das {brt(tau)} sai às {brt(tau + delay)}, "
+                             "pela tarefa agendada")  # fmt: skip
+        return runs, waiting
+
+    # o retrato da tabela
 
     def snapshot(self) -> Snapshot:
         notes: list[str] = []
         now_ms = server_time_ms(self.rest)
-        now = datetime.fromtimestamp(now_ms / 1000, UTC).replace(tzinfo=None)
         runs, waiting = self.decisions(now_ms, notes)
         target, _, cancelled = (
             consolidate(runs, self.cfg.allocation, self.cfg.net_min_share) if runs
             else ({}, {}, set())
         )  # fmt: skip
 
-        positions, equity, account = None, None, "sem conta demo (.env sem chave)"
-        rest = self.rest
+        positions, equity, connected = None, None, False
+        account, rest, prices_from = "sem chave do demo no .env", self.rest, "Binance Futures"
         if self.account is not None:
-            rest = self.exec_rest  # ordens e preços de onde você executa
+            rest, prices_from = self.exec_rest, "Binance Demo"  # preços de onde você executa
             try:
                 if not self._synced:
                     self.account.sync_clock()
                     self._synced = True
                 positions, equity = fetch_positions(self.account), fetch_equity(self.account)
+                connected = True
                 account = f"demo conectado · {len(positions)} posições abertas"
             except AccountError as exc:
                 account = f"demo: {exc}"
@@ -163,179 +230,317 @@ class Worker:
         else:
             capital, source = self.cfg.capital_usdt, "do config"
         lines = plan_orders(target, capital, prices, market.specs, positions)
-        return Snapshot(now, runs, waiting, lines, cancelled, capital, source, account, notes)
+        specs = {x.symbol: (float(s.step_size), float(s.min_notional))
+                 for x in lines if (s := market.specs.get(x.symbol))}  # fmt: skip
+        self.last = Snapshot(now=to_dt(now_ms), runs=runs, waiting=waiting, lines=lines,
+                             cancelled=cancelled, capital=capital, capital_source=source,
+                             account=account, connected=connected, prices_from=prices_from,
+                             specs=specs, notes=notes)  # fmt: skip
+        return self.last
 
+    # o detalhe de uma moeda
 
-class App:
-    def __init__(self, root: tk.Tk, worker: Worker):
-        self.root, self.worker = root, worker
-        self.running = False
-        self.busy = False
-        self.results: queue.Queue = queue.Queue()
-        self.next_slot: datetime | None = None
-        self.lines: dict[str, OrderLine] = {}
-        self._build()
-        self._tick()
-
-    def _build(self) -> None:
-        r = self.root
-        r.title("neural-finance · carteira cripto")
-        r.geometry("780x470")
-        r.minsize(640, 360)
-        r.attributes("-topmost", True)
-        style = ttk.Style(r)
-        style.configure("Treeview", rowheight=24, font=(FONT, 10))
-        style.configure("Treeview.Heading", font=(FONT, 9, "bold"))
-
-        top = ttk.Frame(r, padding=(10, 8, 10, 4))
-        top.pack(fill="x")
-        self.title = ttk.Label(top, text="Clique em Iniciar", font=(FONT, 12, "bold"))
-        self.title.pack(side="left")
-        self.ontop = tk.BooleanVar(value=True)
-        ttk.Checkbutton(top, text="Sempre na frente", variable=self.ontop,
-                        command=lambda: r.attributes("-topmost", self.ontop.get())
-                        ).pack(side="right")  # fmt: skip
-        self.stop_btn = ttk.Button(top, text="■ Parar", command=self.stop, state="disabled")
-        self.stop_btn.pack(side="right", padx=4)
-        self.start_btn = ttk.Button(top, text="▶ Iniciar", command=self.start)
-        self.start_btn.pack(side="right")
-
-        info = ttk.Frame(r, padding=(10, 0, 10, 4))
-        info.pack(fill="x")
-        self.clock = ttk.Label(info, font=(FONT, 9))
-        self.clock.pack(anchor="w")
-        self.summary = ttk.Label(info, font=(FONT, 9), foreground="#444")
-        self.summary.pack(anchor="w")
-
-        body = ttk.Frame(r, padding=(10, 0, 10, 0))
-        body.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(body, columns=[c for c, _, _ in COLUMNS], show="headings")
-        for key, label, width in COLUMNS:
-            self.tree.heading(key, text=label)
-            self.tree.column(key, width=width, anchor="w" if key in ("symbol", "status") else "e")
-        for status, color in COLORS.items():
-            self.tree.tag_configure(status, foreground=color)
-        self.tree.pack(fill="both", expand=True)
-        self.tree.bind("<Double-1>", self._copy)
-
-        self.footer = ttk.Label(r, padding=(10, 4), font=(FONT, 9), foreground="#555",
-                                wraplength=750, justify="left")  # fmt: skip
-        self.footer.pack(fill="x")
-        self.status = ttk.Label(r, padding=(10, 2, 10, 6), font=(FONT, 8),
-                                foreground="#777")  # fmt: skip
-        self.status.pack(fill="x")
-
-    # controle
-
-    def start(self) -> None:
-        self.running = True
-        self.start_btn.configure(state="disabled")
-        self.stop_btn.configure(state="normal")
-        self._cycle()
-
-    def stop(self) -> None:
-        self.running = False
-        self.start_btn.configure(state="normal")
-        self.stop_btn.configure(state="disabled")
-        self.status.configure(text="Parado.", foreground="#777")
-
-    def _cycle(self) -> None:
-        if not self.running:
-            return
-        if not self.busy:
-            self.busy = True
-            self.status.configure(text="Analisando...", foreground="#777")
-            threading.Thread(target=self._work, daemon=True).start()
-            self.root.after(200, self._poll)
-        self.root.after(REFRESH_MS, self._cycle)
-
-    def _work(self) -> None:
+    def detail(self, symbol: str) -> dict[str, Any]:
+        snap, cfg = self.last, self.cfg
+        if snap is None:
+            raise LookupError("clique em Iniciar primeiro")
         try:
-            self.results.put(("ok", self.worker.snapshot()))
-        except Exception as exc:  # noqa: BLE001 - mostra na janela e tenta no próximo ciclo
-            traceback.print_exc()
-            self.results.put(("erro", f"{type(exc).__name__}: {exc}"))
+            with Journal.open(resolve(cfg.journal), wait_s=5) as journal:
 
-    def _poll(self) -> None:
-        try:
-            kind, payload = self.results.get_nowait()
-        except queue.Empty:
-            self.root.after(200, self._poll)
+                def history(strategy: str, until: datetime) -> list:
+                    return journal.symbol_history(strategy, symbol, until)
+
+                reasons = explain(symbol, snap.runs, cfg, history)
+        except duckdb.IOException as exc:
+            raise LookupError("o diário está em uso pela tarefa agendada; tente de novo") from exc
+
+        end = epoch_ms(snap.now)
+        notes: list[str] = []
+        prices: list[list[float]] = []
+        funding: dict[str, Any] | None = None
+        try:  # gráfico e funding sempre do mercado real (o demo não tem todos os pares)
+            k = fetch_klines(self.rest, symbol, end - CHART_DAYS * 24 * HOUR_MS, end)
+            prices = [[t, c] for t, c in zip(k["open_time"], k["close"], strict=True)
+                      if c is not None]  # fmt: skip
+            f = fetch_funding(self.rest, symbol, end - FUNDING_DAYS * 24 * HOUR_MS, end)
+            now_f = fetch_funding_now(self.rest, symbol)
+            funding = {
+                "historico": [[t, r] for t, r in zip(f["time"], f["rate"], strict=True)],
+                "taxa": now_f.rate, "proximo": now_f.next_ms, "marcacao": now_f.mark_price,
+                "intervalo_h": self.funding_interval(symbol),
+            }  # fmt: skip
+        except OSError as exc:
+            notes.append(f"sem dados de mercado para {symbol} ({exc})")
+
+        account = None
+        if self.account is not None and snap.connected:
+            try:
+                account = [asdict(p) for p in fetch_position_details(self.account, symbol)]
+            except AccountError as exc:
+                notes.append(f"demo: {exc}")
+
+        line = next((x for x in snap.lines if x.symbol == symbol), None)
+        return {
+            "ativo": symbol,
+            "moeda": base_asset(symbol),
+            "agora": end,
+            "linha": line_view(line, snap) if line else None,
+            "anulado": symbol in snap.cancelled,
+            "capital": snap.capital,
+            "k": cfg.k,
+            "k_saida": cfg.k_exit or cfg.k,
+            "vol_alvo": cfg.target_vol,
+            "min_liquido": cfg.net_min_share,
+            "estrategias": [reason_view(r, cfg, snap) for r in reasons],
+            "aguardando": waiting_view(snap),
+            "precos": prices,
+            "funding": funding,
+            "conta": account,
+            "conectada": snap.connected,
+            "avisos": notes,
+        }
+
+
+# o que vai para a página (nomes em português: é o que a tela mostra)
+
+
+def line_view(x: OrderLine, snap: Snapshot) -> dict[str, Any]:
+    step, minimum = snap.specs.get(x.symbol, (None, None))
+    return {
+        "ativo": x.symbol, "moeda": base_asset(x.symbol), "situacao": x.status,
+        "peso": finite(x.weight), "alvo_usdt": finite(x.target_usdt),
+        "alvo_qtd": finite(x.target_qty), "na_conta": finite(x.position_qty),
+        "falta_qtd": finite(x.order_qty), "falta_usdt": finite(x.order_usdt),
+        "preco": finite(x.price), "lote": step, "minimo": minimum,
+    }  # fmt: skip
+
+
+def waiting_view(snap: Snapshot) -> list[dict[str, Any]]:
+    return [{"nome": name(n), "comeca": epoch_ms(t)} for n, t in snap.waiting.items()]
+
+
+def reason_view(r: Reason, cfg: SignalsConfig, snap: Snapshot) -> dict[str, Any]:
+    ref = cfg.reference.get(r.strategy)
+    vol = cfg.target_vol / r.exposure if cfg.target_vol and 0 < r.exposure < 1 else None
+    return {
+        "chave": r.strategy, "nome": name(r.strategy), "feature": r.feature,
+        "horizonte_h": r.horizon_h, "decisao": epoch_ms(r.decided_at),
+        "proxima": epoch_ms(r.decided_at + timedelta(hours=r.horizon_h)),
+        "exposicao": finite(r.exposure), "vol": finite(vol),
+        "lado": r.side, "peso": finite(r.weight), "peso_total": finite(r.share),
+        "valor": finite(r.value), "posicao": r.rank, "lado_ranking": r.rank_side,
+        "n": r.n_ranked, "preco_ref": finite(r.ref_price),
+        "desde": epoch_ms(r.since) if r.since else None,
+        "preco_entrada": finite(r.since_price), "desde_modo": r.since_mode,
+        "media": ref.mean if ref else None, "dp": ref.sd if ref else None,
+        "capital_estrategia": cfg.allocation.get(r.strategy, 0.0) * snap.capital,
+    }  # fmt: skip
+
+
+def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
+    per_symbol: dict[str, list[dict[str, Any]]] = {}
+    for r in snap.runs:
+        share = cfg.allocation.get(r.strategy, 0.0)
+        for h in r.holdings:
+            if h.weight:
+                per_symbol.setdefault(h.symbol, []).append(
+                    {"nome": name(r.strategy), "peso": share * h.weight}
+                )
+    fastest = min(s.horizon_h for s in cfg.strategies.values())
+    start = slot_at(snap.now, fastest, cfg.rebalance_hour)
+    nxt = min(slot_at(snap.now, s.horizon_h, cfg.rebalance_hour) + timedelta(hours=s.horizon_h)
+              for s in cfg.strategies.values())  # fmt: skip
+    lines = []
+    for x in snap.lines:
+        line = line_view(x, snap)
+        line["porque"] = per_symbol.get(x.symbol, [])
+        lines.append(line)
+    return {
+        "agora": epoch_ms(snap.now),
+        "decisao": epoch_ms(max(r.ts for r in snap.runs)) if snap.runs else None,
+        "inicio_periodo": epoch_ms(start),
+        "proximo": epoch_ms(nxt),
+        "estrategias": [{"nome": name(r.strategy), "decisao": epoch_ms(r.ts),
+                         "exposicao": finite(r.decision.exposure)} for r in snap.runs],
+        "aguardando": waiting_view(snap),
+        "capital": snap.capital,
+        "capital_origem": snap.capital_source,
+        "conta": snap.account,
+        "conectada": snap.connected,
+        "precos_de": snap.prices_from,
+        "linhas": lines,
+        "anulados": sorted(snap.cancelled),
+        "avisos": snap.notes,
+    }  # fmt: skip
+
+
+# servidor local: só a janela fala com ele
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port: int, worker: Worker, token: str):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.worker, self.token = worker, token
+        self.lock = threading.Lock()
+        self.seen = time.monotonic()
+
+    def call(self, fn: Any, *args: Any) -> dict[str, Any]:
+        with self.lock:
+            try:
+                return fn(*args)
+            except LookupError as exc:
+                return {"erro": str(exc)}
+            except Exception as exc:  # noqa: BLE001 - mostra na janela e tenta de novo
+                traceback.print_exc()
+                return {"erro": f"{type(exc).__name__}: {exc}"}
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return  # a janela fechou no meio de uma resposta: nada a mostrar
+        super().handle_error(request, client_address)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Server
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - assinatura da base
+        pass
+
+    def _local(self) -> bool:
+        port = self.server.server_address[1]
+        if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return True
+        self._reply(403)  # só a janela local, nada de fora
+        return False
+
+    def _token_ok(self, query: dict[str, list[str]]) -> bool:
+        if query.get("t", [""])[0] == self.server.token:
+            return True
+        self._reply(403)
+        return False
+
+    def do_POST(self) -> None:  # só o aviso de que a janela fechou (sendBeacon é POST)
+        self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096))
+        url = urlsplit(self.path)
+        if not self._local() or not self._token_ok(parse_qs(url.query)):
             return
-        self.busy = False
-        if kind == "ok":
-            self._render(payload)
-        else:
-            self.status.configure(text=f"Falhou: {payload} (tento de novo em 30 s)",
-                                  foreground="#c62828")  # fmt: skip
-
-    # exibição
-
-    def _render(self, snap: Snapshot) -> None:
-        cfg = self.worker.cfg
-        if snap.runs:
-            last = max(r.ts for r in snap.runs)
-            self.title.configure(text=f"Decisão oficial das {brt(last)}")
-        else:
-            self.title.configure(text="Sem decisão em papel ainda")
-        self.next_slot = min(
-            slot_at(snap.now, s.horizon_h, cfg.rebalance_hour) + timedelta(hours=s.horizon_h)
-            for s in cfg.strategies.values()
-        )
-        parts = [f"{r.strategy} {brt(r.ts)} · exp. {r.decision.exposure * 100:.0f}%"
-                 for r in snap.runs]  # fmt: skip
-        parts += [f"{n} começa {brt(t)}" for n, t in snap.waiting.items()]
-        self.summary.configure(
-            text=f"Capital {snap.capital:,.0f} USDT ({snap.capital_source}) · {snap.account}\n"
-            + " | ".join(parts)
-        )
-
-        self.tree.delete(*self.tree.get_children())
-        self.lines = {}
-        connected = any(x.position_qty is not None for x in snap.lines)
-        for x in snap.lines:
-            status = x.status
-            if status == "sem par":
-                status = "não existe no demo" if connected else "fora de negociação"
-            values = (x.symbol, status, num(x.order_qty, "+g"), num(x.order_usdt, "+,.2f"),
-                      num(x.target_qty, "+g"), num(x.position_qty, "+g"), num(x.price, ".6g"))
-            self.tree.insert("", "end", iid=x.symbol, values=values, tags=(x.status,))  # fmt: skip
-            self.lines[x.symbol] = x
-
-        todo = sum(x.status in ("comprar", "vender", "reduzir", "fechar") for x in snap.lines)
-        foot = [f"{todo} ordem(ns) para executar." if todo else "Nada a executar: no alvo."]
-        if snap.cancelled:
-            names = ", ".join(sorted(snap.cancelled))
-            foot.append(f"Não operar (as estratégias se anulam): {names}.")
-        if not connected:
-            foot.append("Sem conta conectada: 'Falta' supõe carteira vazia.")
-        foot += [n[0].upper() + n[1:] + "." for n in snap.notes]
-        self.footer.configure(text=" ".join(foot))
-        self.status.configure(
-            text=f"Atualizado às {brt(snap.now, '%H:%M:%S')} · Fechar posição: use Reduce-Only."
-            " · Duplo clique copia a quantidade.", foreground="#777",
-        )  # fmt: skip
-
-    def _copy(self, _event: object) -> None:
-        item = self.tree.focus()
-        line = self.lines.get(item)
-        if line is None or math.isnan(line.order_qty) or not line.order_qty:
+        if url.path != "/api/sair":
+            self._reply(404)
             return
-        qty = format(abs(line.order_qty), "g")
-        self.root.clipboard_clear()
-        self.root.clipboard_append(qty)
-        self.status.configure(text=f"Copiado: {qty} ({line.symbol}, {line.status})",
-                              foreground="#1e8e3e")  # fmt: skip
+        # sai logo, a menos que a página volte (F5): qualquer chamada dela renova `seen`
+        self.server.seen = min(self.server.seen, time.monotonic() - IDLE_EXIT_S + CLOSE_GRACE_S)
+        self._reply(204)
 
-    def _tick(self) -> None:
-        now = datetime.now(UTC).replace(tzinfo=None)
-        text = f"Agora {brt(now, '%H:%M:%S')} (Brasília)"
-        if self.next_slot:
-            left = max(0, int((self.next_slot - now).total_seconds()))
-            text += (f" · próximo rebalanceamento {brt(self.next_slot)} "
-                     f"(em {left // 3600}:{left % 3600 // 60:02d}:{left % 60:02d})")  # fmt: skip
-        self.clock.configure(text=text)
-        self.root.after(1000, self._tick)
+    def do_GET(self) -> None:
+        if not self._local():
+            return
+        url = urlsplit(self.path)
+        query = parse_qs(url.query)
+        if url.path == "/":
+            self._reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            return
+        if not self._token_ok(query):
+            return
+        self.server.seen = time.monotonic()
+        worker = self.server.worker
+        if url.path == "/api/estado":
+            body = self.server.call(lambda: view(worker.snapshot(), worker.cfg))
+        elif url.path == "/api/ativo":
+            symbol = query.get("s", [""])[0]
+            body = (self.server.call(worker.detail, symbol) if SYMBOL.match(symbol)
+                    else {"erro": "ativo inválido"})  # fmt: skip
+        elif url.path == "/api/topo":
+            on = query.get("on", ["1"])[0] == "1"
+            body = {"topo": on, "ok": keep_on_top(on)}
+        elif url.path == "/api/ping":
+            body = {"ok": True}
+        else:
+            self._reply(404)
+            return
+        self._reply(200, json.dumps(body, allow_nan=False).encode(), "application/json")
+
+    def _reply(self, code: int, body: bytes = b"", ctype: str = "text/plain") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+# a janela: Edge em modo aplicativo, sempre na frente pela API do Windows
+
+
+def find_window(title: str) -> int | None:
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [proc, wintypes.LPARAM]
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    found: list[int] = []
+
+    def visit(hwnd: int, _: int) -> bool:
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n and user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if buf.value.startswith(title):
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(proc(visit), 0)
+    return found[0] if found else None
+
+
+def keep_on_top(on: bool) -> bool:
+    """Liga ou desliga o 'sempre na frente'. True se a janela ficou no estado pedido."""
+    from ctypes import wintypes
+
+    hwnd = find_window(TITLE)
+    if hwnd is None:
+        return False
+    user32 = ctypes.WinDLL("user32")
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = ctypes.c_long
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_int, ctypes.c_uint]  # fmt: skip
+
+    def on_top() -> bool:
+        return bool(user32.GetWindowLongW(hwnd, -20) & 0x0008)  # GWL_EXSTYLE, WS_EX_TOPMOST
+
+    if on_top() == on:
+        return True  # já está: não mexe (nem passa à frente de outra janela fixada)
+    after = -1 if on else -2  # HWND_TOPMOST / HWND_NOTOPMOST
+    # sem mudar tamanho, posição nem foco. SWP_NOSENDCHANGING: o Edge desfaz o pedido de
+    # fora ao tratar WM_WINDOWPOSCHANGING (só aceita no 1º uso do perfil, com um diálogo aberto)
+    flags = 0x0001 | 0x0002 | 0x0010 | 0x0400
+    user32.SetWindowPos(hwnd, after, 0, 0, 0, 0, flags)
+    return on_top() == on
+
+
+def find_edge() -> str | None:
+    for var in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(var)
+        if base and (exe := Path(base, "Microsoft", "Edge", "Application", "msedge.exe")).exists():
+            return str(exe)
+    return shutil.which("msedge")
+
+
+def open_window(url: str) -> None:
+    edge = find_edge()
+    if edge is None:
+        print("Edge não encontrado: abrindo no navegador padrão (sem 'sempre na frente').")
+        webbrowser.open(url)
+        return
+    profile = resolve(Path("data/janela/edge"))  # perfil só da janela: não mexe no seu Edge
+    subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}",
+                      "--window-size=1100,760", "--no-first-run",
+                      "--no-default-browser-check"])  # fmt: skip
 
 
 def main() -> None:
@@ -343,16 +548,31 @@ def main() -> None:
     parser.add_argument("--config", default="sinais")
     parser.add_argument("--capital", type=float, help="USDT (em vez do patrimônio do demo)")
     parser.add_argument("--iniciar", action="store_true", help="já abre analisando")
+    parser.add_argument("--porta", type=int, default=PORT)
+    parser.add_argument("--sem-janela", action="store_true", help="só o servidor (testes)")
     args = parser.parse_args()
-    with contextlib.suppress(AttributeError, OSError):  # nitidez em telas de alta resolução
-        import ctypes
 
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    root = tk.Tk()
-    app = App(root, Worker(load_signals_config(args.config), load_crypto_config(), args.capital))
-    if args.iniciar:
-        app.start()
-    root.mainloop()
+    worker = Worker(load_signals_config(args.config), load_crypto_config(), args.capital)
+    token = secrets.token_urlsafe(16)
+    try:
+        server = Server(args.porta, worker, token)
+    except OSError:  # porta ocupada (outra janela aberta?): qualquer uma livre
+        server = Server(0, worker, token)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{port}/?t={token}" + ("&iniciar=1" if args.iniciar else "")
+    if args.sem_janela:
+        print(url, flush=True)
+    else:
+        open_window(url)
+        print(f"Janela aberta (127.0.0.1:{port}). Feche a janela para sair.", flush=True)
+    try:
+        while time.monotonic() - server.seen < IDLE_EXIT_S:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    server.shutdown()
+    print("Janela fechada.", flush=True)
 
 
 if __name__ == "__main__":

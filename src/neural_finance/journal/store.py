@@ -160,6 +160,20 @@ class Journal:
         ).fetchall()
         return [Holding(*r) for r in rows]
 
+    def symbol_history(
+        self, strategy: str, symbol: str, until: datetime, limit: int = 400
+    ) -> list[tuple[datetime, str, float | None, float | None]]:
+        """(decisão, modo, peso, preço de referência) de um ativo, da mais recente para trás.
+
+        Peso None: o ativo não estava nem no universo nem na carteira naquela decisão.
+        """
+        return self.con.execute(
+            "SELECT d.ts, d.mode, p.weight, p.ref_price FROM decisions d "
+            "LEFT JOIN positions p ON p.strategy = d.strategy AND p.ts = d.ts AND p.symbol = ? "
+            "WHERE d.strategy = ? AND d.ts <= ? ORDER BY d.ts DESC LIMIT ?",
+            [symbol, strategy, until, limit],
+        ).fetchall()
+
     def has_outcome(self, strategy: str, ts: datetime) -> bool:
         q = "SELECT 1 FROM outcomes WHERE strategy = ? AND ts = ?"
         return self.con.execute(q, [strategy, ts]).fetchone() is not None

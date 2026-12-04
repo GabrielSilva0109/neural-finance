@@ -40,8 +40,15 @@ from neural_finance.features.cross_section import (
     eligible,
     forward_returns,
 )
-from neural_finance.journal.store import Decision, Holding, Journal
-from neural_finance.venues.binance.live import Getter, Market, live_panel, top_by_volume
+from neural_finance.journal.store import Decision, Fetch, Holding, Journal
+from neural_finance.venues.binance.collect import (
+    FetchStats,
+    PanelCache,
+    Quality,
+    live_panel,
+    panel_quality,
+)
+from neural_finance.venues.binance.live import Getter, Market, top_by_volume
 from neural_finance.venues.binance.panel import Panel
 
 
@@ -71,6 +78,7 @@ class SignalsConfig(BaseModel):
     capital_usdt: float
     prefilter_top: int
     panel_days: int
+    cache_dir: Path | None = None  # barras e funding já baixados; None: baixa tudo toda vez
     run_delay_minutes: int
     late_warning_minutes: int
     net_min_share: float = 0.25  # ordens consolidadas: abaixo disso as estratégias se anulam
@@ -257,6 +265,8 @@ class Decided:
     panel: Panel
     n_top: int  # ativos entre os mais negociados
     n_extra: int  # ativos que só entraram por estarem em carteira
+    fetch: FetchStats
+    quality: Quality
 
 
 def decide_now(
@@ -267,12 +277,16 @@ def decide_now(
     now_ms: int,
     git: str,
     redo: bool = False,
+    cache: PanelCache | None = None,
 ) -> Decided:
-    """Baixa o painel e toma (ou lê) a decisão oficial da hora de cada estratégia."""
+    """Baixa o painel (só o que falta, com cache) e toma (ou lê) a decisão oficial da hora
+    de cada estratégia. A coleta e a qualidade dos dados ficam no diário."""
     now = datetime.fromtimestamp(now_ms / 1000, UTC).replace(tzinfo=None)
     top = top_by_volume(rest.get("/fapi/v1/ticker/24hr"), market.tradable, cfg.prefilter_top)
     extra = sorted(journal.held_symbols() - set(top))
-    panel = live_panel(rest, top + extra, cfg.panel_days * 24, now_ms)
+    panel, fetch = live_panel(rest, top + extra, cfg.panel_days * 24, now_ms, cache)
+    quality = panel_quality(panel)
+    journal.write_fetch(fetch_record(panel, fetch, quality, now, git))
     prep = Prepared.build(panel, market.tradable)
     runs, waiting = [], {}
     for name, s in cfg.strategies.items():
@@ -284,7 +298,21 @@ def decide_now(
             waiting[name] = starts_at(cfg, name, now)
         else:
             runs.append(run)
-    return Decided(runs, waiting, panel, len(top), len(extra))
+    return Decided(runs, waiting, panel, len(top), len(extra), fetch, quality)
+
+
+def fetch_record(panel: Panel, f: FetchStats, q: Quality, now: datetime, git: str) -> Fetch:
+    def names(symbols: list[str]) -> str:
+        more = f" e mais {len(symbols) - 12}" if len(symbols) > 12 else ""
+        return ", ".join(symbols[:12]) + more
+
+    return Fetch(
+        ts=_to_dt(panel.hours[-1]), created_at=now, symbols=f.symbols, from_cache=f.from_cache,
+        full_downloads=f.full, requests=f.requests, weight=f.weight, seconds=f.seconds,
+        with_open=q.with_open, gap_hours=q.gap_hours, gap_symbols=names(q.gap_symbols),
+        revised=f.revised, revised_symbols=names(f.revised_symbols),
+        no_funding=names(q.no_funding), missing=names(f.missing), git=git,
+    )  # fmt: skip
 
 
 def official_runs(

@@ -3,29 +3,30 @@
 O mercado (barras, funding, preços) é público, sem chave. As posições de uma conta (o
 demo, por enquanto) usam chamadas assinadas com a chave do .env, só de leitura.
 
-Monta o mesmo painel do backtest (panel_from_frames) com as barras de 1 h e o funding
-mais recentes. A barra da hora corrente ainda não fechou: dela só a abertura é usada
-(fechamento e volumes ficam NaN), que é o que o backtest sabe no início da hora.
+A barra da hora corrente ainda não fechou: dela só a abertura é usada (fechamento e
+volumes ficam NaN), que é o que o backtest sabe no início da hora. O painel ao vivo,
+com o cache local, fica em `collect.py`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
+import io
 import json
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-import numpy as np
 import polars as pl
 
-from neural_finance.venues.binance.panel import KLINE_COLS, Panel, hour_grid, panel_from_frames
+from neural_finance.venues.binance.panel import KLINE_COLS
 from neural_finance.venues.binance.symbols import SymbolSpec, parse_exchange_info
 from neural_finance.venues.binance.universe import is_tradable_usdt_perp
 
@@ -44,13 +45,23 @@ class Getter(Protocol):
 
 
 class Rest:
-    """GET na API pública com novas tentativas e respeito ao limite de peso por minuto."""
+    """GET na API pública com novas tentativas e respeito ao limite de peso por minuto.
+
+    As conexões ficam abertas e são reaproveitadas: um pedido custa uma ida e volta até a
+    Binance (~280 ms daqui), sem refazer TCP e TLS (~410 ms). Com proxy configurado no
+    sistema, vai pelo urllib, sem reaproveitar, como antes.
+    """
+
+    POOL = 16  # conexões guardadas para reúso (a coleta faz até 16 pedidos de uma vez)
 
     def __init__(self, base_url: str, timeout: float = 15, max_weight: int = 1800):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.max_weight = max_weight  # a Binance corta em 2400 por minuto por IP
         self.used_weight = 0
+        self._pool: list[http.client.HTTPConnection] = []
+        self._lock = threading.Lock()
+        self._direct = not urllib.request.getproxies().get("https")
 
     def get(self, path: str, params: dict[str, Any] | None = None, attempts: int = 5) -> Any:
         url = f"{self.base_url}{path}"
@@ -58,13 +69,61 @@ class Rest:
             url += "?" + urllib.parse.urlencode(params)
         return self._fetch(lambda: urllib.request.Request(url), attempts)
 
+    def _take(self, scheme: str, host: str, fresh: bool) -> tuple[http.client.HTTPConnection, bool]:
+        if not fresh:
+            with self._lock:
+                if self._pool:
+                    return self._pool.pop(), True
+        kind = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+        return kind(host, timeout=self.timeout), False
+
+    def _give(self, conn: http.client.HTTPConnection) -> None:
+        with self._lock:
+            if len(self._pool) < self.POOL:
+                self._pool.append(conn)
+                return
+        conn.close()
+
+    def _send(self, req: urllib.request.Request) -> tuple[int, str, Any, bytes]:
+        """(status, motivo, cabeçalhos, corpo). Falha de rede vira URLError, como no urllib."""
+        if not self._direct:
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return resp.status, resp.reason, resp.headers, resp.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, str(exc.reason), exc.headers, exc.read()
+        parts = urllib.parse.urlsplit(req.full_url)
+        target = parts.path + (f"?{parts.query}" if parts.query else "")
+        for fresh in (False, True):
+            conn, reused = self._take(parts.scheme, parts.netloc, fresh)
+            try:
+                conn.request(req.get_method(), target, headers=dict(req.header_items()))
+                resp = conn.getresponse()
+                body = resp.read()
+            except (http.client.HTTPException, OSError) as exc:
+                conn.close()
+                if reused:
+                    continue  # a conexão parada tinha caído do lado de lá: de novo, numa nova
+                raise urllib.error.URLError(exc) from exc
+            if resp.will_close:
+                conn.close()
+            else:
+                self._give(conn)
+            return resp.status, resp.reason, resp.headers, body
+        raise AssertionError("inalcançável")
+
     def _fetch(self, make: Callable[[], urllib.request.Request], attempts: int) -> Any:
         """`make` monta a requisição a cada tentativa (a assinatura leva a hora)."""
         for i in range(attempts):
+            req = make()
             try:
-                with urllib.request.urlopen(make(), timeout=self.timeout) as resp:
-                    self.used_weight = int(resp.headers.get("X-MBX-USED-WEIGHT-1M") or 0)
-                    payload = json.load(resp)
+                status, reason, headers, body = self._send(req)
+                if status >= 400:
+                    raise urllib.error.HTTPError(
+                        req.full_url, status, reason, headers, io.BytesIO(body)
+                    )
+                self.used_weight = int(headers.get("X-MBX-USED-WEIGHT-1M") or 0)
+                payload = json.loads(body)
                 if self.used_weight > self.max_weight:
                     time.sleep(61 - time.time() % 60)  # espera o minuto virar
                 return payload
@@ -228,17 +287,22 @@ def top_by_volume(tickers: list[dict[str, Any]], allowed: frozenset[str], n: int
 
 
 def fetch_klines(rest: Getter, symbol: str, start_ms: int, end_ms: int) -> pl.DataFrame:
-    """Barras de 1 h com abertura em [start_ms, end_ms]."""
+    """Barras de 1 h com abertura em [start_ms, end_ms].
+
+    Pede só as horas que faltam: o peso na Binance cresce com o `limit` (1 até 99 barras,
+    10 acima de 1.000), e a coleta com cache pede poucas horas por ativo.
+    """
     rows: list[list[Any]] = []
     cursor = start_ms
     while cursor <= end_ms:
+        limit = min(KLINES_PER_CALL, (end_ms - cursor) // HOUR_MS + 1)
         page = rest.get(
             "/fapi/v1/klines",
             {"symbol": symbol, "interval": "1h", "startTime": cursor, "endTime": end_ms,
-             "limit": KLINES_PER_CALL},
+             "limit": limit},
         )  # fmt: skip
         rows += page
-        if len(page) < KLINES_PER_CALL:
+        if len(page) < limit:
             break
         cursor = int(page[-1][0]) + HOUR_MS
     frame = pl.DataFrame(
@@ -283,28 +347,3 @@ def close_open_bar(klines: pl.DataFrame, now_ms: int) -> pl.DataFrame:
         pl.when(still_open).then(None).otherwise(pl.col(c)).alias(c)
         for c in ("close", "quote_volume", "taker_buy_quote_volume")
     )
-
-
-def live_panel(
-    rest: Getter, symbols: Sequence[str], hours: int, now_ms: int, workers: int = 4
-) -> Panel:
-    """Painel das últimas `hours` horas até a hora corrente (inclusive, só com a abertura)."""
-    now_hour = np.datetime64(now_ms, "ms").astype("datetime64[h]")
-    grid = hour_grid(now_hour - np.timedelta64(hours - 1, "h"), now_hour + np.timedelta64(1, "h"))
-    start_ms, end_ms = int(grid[0].astype("int64")), int(grid[-1].astype("int64"))
-
-    def one(symbol: str) -> tuple[str, pl.DataFrame, pl.DataFrame]:
-        try:
-            k = close_open_bar(fetch_klines(rest, symbol, start_ms, end_ms), now_ms)
-            f = fetch_funding(rest, symbol, start_ms, now_ms)
-        except urllib.error.HTTPError as exc:
-            if exc.code != 400:  # 400: ativo que não existe mais na corretora
-                raise
-            k, f = pl.DataFrame(schema=KLINE_SCHEMA), pl.DataFrame(schema=FUNDING_SCHEMA)
-        return symbol, k, f
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(one, symbols))
-    klines = {s: k for s, k, _ in results}
-    funding = {s: f for s, _, f in results}
-    return panel_from_frames(grid, symbols, klines, funding)

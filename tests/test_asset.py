@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from neural_finance.journal.store import Decision, Holding
-from neural_finance.live.asset import explain, held_since, side_rank
+from neural_finance.live.asset import explain, held_since, paper_since, side_rank
 from neural_finance.live.carteira import Run, load_signals_config
 from neural_finance.venues.binance.live import parse_position_details
 
@@ -48,6 +48,18 @@ def test_held_since_walks_back_while_on_the_same_side():
     assert held_since(rows(0.02), 0) is None
 
 
+def test_paper_since_is_the_first_paper_decision_of_the_streak():
+    mixed = [(T0, "paper", 0.02, 10.0), (T0 - timedelta(hours=8), "paper", 0.02, 11.0),
+             (T0 - timedelta(hours=16), "replay", 0.02, 12.0),
+             (T0 - timedelta(hours=24), "replay", -0.01, 13.0)]  # fmt: skip
+    assert paper_since(mixed, 1) == (T0 - timedelta(hours=8), 11.0)  # o sinal chegou aqui
+    assert held_since(mixed, 1) == (T0 - timedelta(hours=16), 12.0, "replay")  # o modelo, antes
+    assert paper_since(rows(0.02, 0.02), 1) == (T0, 10.0)
+    assert paper_since(rows(-0.02, 0.02), 1) is None  # vendida agora: a comprada acabou
+    assert paper_since(mixed[2:], 1) is None  # só reconstrução
+    assert paper_since(rows(0.02), 0) is None
+
+
 def test_explain_gives_one_reason_per_strategy():
     cfg = load_signals_config()
     run = Run("funding_8h", T0, False, Decision("funding_8h", T0, "paper", 8, 0.17, 0.0, 10),
@@ -59,6 +71,7 @@ def test_explain_gives_one_reason_per_strategy():
     assert held.share == pytest.approx(cfg.allocation["funding_8h"] * 0.017)
     one_back = T0 - timedelta(hours=8)
     assert (held.since, held.since_price, held.since_mode) == (one_back, 11.0, "replay")
+    assert (held.paper_since, held.paper_price) == (T0, 10.0)  # a 1ª em papel da sequência
     assert (held.feature, held.value, held.ref_price) == ("funding_72h", 1.8, 1.0)
 
     (out,) = explain("B", [run], cfg, lambda s, until: history[s])

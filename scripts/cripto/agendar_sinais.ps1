@@ -2,8 +2,10 @@
 Agenda os sinais da carteira (fase 3) no Agendador de Tarefas do Windows.
 
 Roda `cripto sinais` 2 min depois de cada rebalanceamento (01, 09 e 17 UTC), convertido
-para o fuso deste computador (22:02, 06:02 e 14:02 em Brasília). Roda escondido, sem
-janela, e não pede senha nem administrador.
+para o fuso deste computador (22:02, 06:02 e 14:02 em Brasília). Roda também às 12, 15,
+18 e 21 UTC (09:02, 12:02, 15:02 e 18:02 em Brasília); essas execuções só atualizam o
+cache, tomam a decisão que tiver faltado e põem no log as quantidades no preço da hora.
+Roda escondido, sem janela, e não pede senha nem administrador.
 
 Só roda com você logado no Windows. Se o computador estiver desligado, dormindo ou sem
 login na hora, roda assim que você voltar: a decisão sai marcada como atrasada e os
@@ -36,7 +38,8 @@ $Action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless c
     -WorkingDirectory $Repo
 
 # Horários em UTC convertidos para o fuso local (o Brasil não tem horário de verão).
-$Triggers = foreach ($hour in 1, 9, 17) {
+# Decide às 01, 09 e 17; as outras horas só atualizam.
+$Triggers = foreach ($hour in 1, 9, 12, 15, 17, 18, 21) {
     $utc = [DateTime]::SpecifyKind([DateTime]::UtcNow.Date.AddHours($hour).AddMinutes(2), "Utc")
     New-ScheduledTaskTrigger -Daily -At $utc.ToLocalTime()
 }

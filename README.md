@@ -35,15 +35,15 @@ Dados públicos: não precisa de conta nem de chave de API.
 | `universo` | Monta o universo de perpétuos (inclusive os retirados) e baixa as barras de 1 h e o funding |
 | `fase1` | Pesquisa de um ativo por vez (rodadas 1 e 2) |
 | `carteira` | Pesquisa da carteira comprada e vendida (rodadas 3 e 4) |
-| `sinais` | **Fase 3.** Sinais da carteira em papel, gravados no diário. `--loop` roda a cada 8 h; `--simular` mostra sem gravar; `--capital 5000` muda o capital das quantidades |
-| `acompanhamento` | Resultado dos sinais em papel contra a faixa do backtest |
-| `janela` | Janela sempre na frente (Edge em modo aplicativo), para usar ao lado do app da Binance: decisão oficial, preço de agora e o que falta executar na conta demo. Atualiza a cada 5 s. Clique numa moeda para ver o porquê da decisão, as entradas, o funding e a regra de saída. `--iniciar` já abre analisando |
+| `sinais` | **Fase 3.** Sinais da carteira em papel, gravados no diário. Guarda as barras já baixadas em `data/cache/binance_1h` e só busca as horas novas. `--loop` roda a cada 8 h; `--simular` mostra sem gravar (nem no cache); `--capital 5000` muda o capital das quantidades |
+| `acompanhamento` | Resultado dos sinais em papel contra a faixa do backtest, o acerto das posições (em papel e na reconstrução), o giro e a última coleta de dados |
+| `janela` | Janela sempre na frente (Edge em modo aplicativo), para usar ao lado do app da Binance: decisão oficial, preço de agora e o que falta executar na conta demo. Atualiza a cada 5 s. Clique numa moeda para ver o porquê da decisão, as entradas, o funding e a regra de saída. A coluna **Desde a entrada** mostra quanto cada recomendação andou a favor desde que chegou a você. A seção **Como está indo** traz o acerto, o giro e a qualidade dos dados. `--iniciar` já abre analisando |
 
 **Conta demo na janela.** Crie uma chave em demo.binance.com > API Management: "System generated", só com leitura. Copie `.env.example` para `.env` e preencha `BINANCE_DEMO_API_KEY` e `BINANCE_DEMO_API_SECRET`. Sem chave, a janela mostra as ordens supondo carteira vazia.
 
 Pares, datas e endereços: [configs/cripto/data.yaml](configs/cripto/data.yaml). Estratégias dos sinais: [configs/cripto/sinais.yaml](configs/cripto/sinais.yaml).
 
-Os sinais saem às 22h, 06h e 14h (Brasília), 2 min depois da hora cheia. Para rodar sozinho, agende no Windows (sem janela, só com você logado; a saída vai para `data/journal/sinais.log`):
+Os sinais saem às 22h, 06h e 14h (Brasília), 2 min depois da hora cheia. A tarefa também roda às 09h, 12h, 15h e 18h só para atualizar: os dados, uma decisão que tenha faltado e as quantidades no preço da hora. Para rodar sozinho, agende no Windows (sem janela, só com você logado; a saída vai para `data/journal/sinais.log`):
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts/cripto/agendar_sinais.ps1            # agenda

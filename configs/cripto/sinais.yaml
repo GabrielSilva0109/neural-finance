@@ -24,6 +24,7 @@ net_min_share: 0.25           # ativo em que as estratégias se anulam (líquido
 # Coleta ao vivo (API pública, sem chave)
 prefilter_top: 80             # os 80 de maior volume em 24 h, mais o que estiver em carteira
 panel_days: 110               # 60 dias de histórico mínimo + ~50 dias para reconstruir o estado
+cache_dir: data/cache/binance_1h  # barras e funding já baixados: da API vêm só as horas novas
 run_delay_minutes: 2          # roda 2 min depois da hora cheia, para a Binance fechar a barra
 late_warning_minutes: 60      # avisa se a decisão sair mais de 1 h depois do rebalanceamento
 

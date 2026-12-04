@@ -15,7 +15,7 @@ from neural_finance.features.cross_section import (
     eligible,
     forward_returns,
 )
-from neural_finance.journal.store import Decision, Holding, Journal
+from neural_finance.journal.store import Decision, Fetch, Holding, Journal
 from neural_finance.live.carteira import (
     Prepared,
     SignalsConfig,
@@ -279,6 +279,27 @@ def test_journal_scratch_and_rollback(tmp_path):
         assert j.held_symbols() == {"AUSDT"}
         assert j.history("x", ts + timedelta(hours=8)) == [0.02]
         assert j.history("x", ts) == []
+
+
+def test_journal_keeps_each_fetch_and_reads_old_journals(tmp_path):
+    path = tmp_path / "j.duckdb"
+    f = Fetch(
+        ts=datetime(2026, 12, 3, 1), created_at=datetime(2026, 12, 3, 1, 2, 5), symbols=82,
+        from_cache=80, full_downloads=2, requests=170, weight=60, seconds=2.5, with_open=82,
+        gap_hours=0, gap_symbols="", revised=1, revised_symbols="AUSDT", no_funding="",
+        missing="", git="g",
+    )  # fmt: skip
+    with Journal.open(path) as j:
+        assert j.last_fetch() is None
+        j.write_fetch(f)
+        j.write_fetch(f)  # a mesma coleta duas vezes não quebra
+        assert j.last_fetch() == f
+        j.con.execute("DROP TABLE fetches")  # como um diário de antes desta versão
+    with Journal.open(path, scratch=True) as j:
+        assert j.last_fetch() is None
+    with Journal.open(path) as j:  # a tabela nova é criada no diário antigo
+        j.write_fetch(f)
+        assert j.last_fetch() == f
 
 
 def test_journal_waits_while_another_process_holds_the_file():

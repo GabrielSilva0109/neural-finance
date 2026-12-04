@@ -79,23 +79,11 @@ def test_signature_matches_binance_documentation():
 def test_signed_request_keeps_secrets_out_of_the_url(monkeypatch):
     seen: list[urllib.request.Request] = []
 
-    class Resp:
-        headers: dict = {}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def read(self, *a):
-            return b"[]"
-
-    def fake_urlopen(req, timeout):
+    def fake_send(self, req):  # o pedido montado, antes de ir para a rede
         seen.append(req)
-        return Resp()
+        return 200, "OK", {}, b"[]"
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(SignedRest, "_send", fake_send)
     acct = SignedRest("https://demo", "MINHA-CHAVE", "MEU-SEGREDO")
     assert acct.signed_get("/fapi/v3/positionRisk") == []
     url = seen[0].full_url

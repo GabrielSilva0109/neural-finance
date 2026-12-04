@@ -56,6 +56,15 @@ from neural_finance.live.carteira import (
     slot_at,
 )
 from neural_finance.live.orders import OrderLine, plan_orders
+from neural_finance.live.tracking import (
+    Entry,
+    HitRate,
+    Tracking,
+    cached_opens,
+    entries,
+    read_tracking,
+)
+from neural_finance.venues.binance.collect import PanelCache, series
 from neural_finance.venues.binance.config import CryptoConfig, load_crypto_config
 from neural_finance.venues.binance.live import (
     HOUR_MS,
@@ -64,10 +73,8 @@ from neural_finance.venues.binance.live import (
     Rest,
     SignedRest,
     fetch_equity,
-    fetch_funding,
     fetch_funding_intervals,
     fetch_funding_now,
-    fetch_klines,
     fetch_market,
     fetch_position_details,
     fetch_positions,
@@ -80,6 +87,7 @@ TITLE = "Carteira cripto | neural-finance"  # começo do <title> da página: ach
 PORT = 8765  # fixa: o Edge guarda tamanho, posição e tema da janela por endereço
 MARKET_TTL_S = 600  # regras de ordem e lista de pares: recarrega a cada 10 min
 DECISION_TTL_S = 60  # o diário é relido a cada minuto; preços e conta, a cada atualização
+CLOCK_TTL_S = 600  # a diferença para o relógio da Binance é medida de novo a cada 10 min
 IDLE_EXIT_S = 45  # sem sinal da janela por esse tempo: ela foi fechada (ou travou)
 CLOSE_GRACE_S = 12  # depois do aviso de fechar; maior que o ping (10 s), para um F5 não derrubar
 TASK_GRACE = timedelta(minutes=10)  # a janela só decide se a tarefa agendada não decidiu antes
@@ -129,6 +137,7 @@ class Snapshot:
     prices_from: str
     specs: dict[str, tuple[float, float]]  # ativo → (passo do lote, ordem mínima em USDT)
     notes: list[str] = field(default_factory=list)
+    tracking: Tracking | None = None  # acompanhamento: faixa, posições, giro e coleta
 
 
 class Worker:
@@ -141,10 +150,26 @@ class Worker:
         key, secret = read_env("BINANCE_DEMO_API_KEY"), read_env("BINANCE_DEMO_API_SECRET")
         self.account = SignedRest(data.demo_rest_url, key, secret) if key and secret else None
         self.last: Snapshot | None = None
+        folder = resolve(cfg.cache_dir) if cfg.cache_dir else None
+        self.cache = PanelCache(folder) if folder else None  # só a decisão grava nele
+        self.cache_view = PanelCache(folder, writable=False) if folder else None
         self._markets: dict[str, tuple[float, Market]] = {}
-        self._decided: tuple[float, list[Run], dict[str, datetime], list[str]] | None = None
+        self._decided: (
+            tuple[float, list[Run], dict[str, datetime], list[str], Tracking | None] | None
+        ) = None
         self._intervals: tuple[float, dict[str, int]] | None = None
+        self._clock: tuple[float, float] | None = None
         self._synced = False
+
+    def now_ms(self) -> int:
+        """Relógio da Binance sem um pedido a cada atualização: a diferença para o
+        relógio local é medida de novo a cada 10 min."""
+        if self._clock is None or time.monotonic() - self._clock[0] > CLOCK_TTL_S:
+            before = time.time() * 1000
+            server = server_time_ms(self.rest)
+            offset = server - (before + time.time() * 1000) / 2
+            self._clock = (time.monotonic(), offset)
+        return int(time.time() * 1000 + self._clock[1])
 
     def market(self, rest: Rest) -> Market:
         cached = self._markets.get(rest.base_url)
@@ -160,22 +185,26 @@ class Worker:
 
     # decisões
 
-    def decisions(self, now_ms: int, notes: list[str]) -> tuple[list[Run], dict[str, datetime]]:
+    def decisions(
+        self, now_ms: int, notes: list[str]
+    ) -> tuple[list[Run], dict[str, datetime], Tracking | None]:
         cached = self._decided
         if cached is not None and time.monotonic() - cached[0] < DECISION_TTL_S:
             notes.extend(cached[3])
-            return cached[1], cached[2]
+            return cached[1], cached[2], cached[4]
         fresh: list[str] = []
         try:
-            runs, waiting = self._read_journal(now_ms, fresh)
+            runs, waiting, tracking = self._read_journal(now_ms, fresh)
         except duckdb.IOException:
             notes.append("o diário está em uso pela tarefa agendada; mostro a última leitura")
-            return (cached[1], cached[2]) if cached else ([], {})
-        self._decided = (time.monotonic(), runs, waiting, fresh)
+            return (cached[1], cached[2], cached[4]) if cached else ([], {}, None)
+        self._decided = (time.monotonic(), runs, waiting, fresh, tracking)
         notes.extend(fresh)
-        return runs, waiting
+        return runs, waiting, tracking
 
-    def _read_journal(self, now_ms: int, notes: list[str]) -> tuple[list[Run], dict[str, datetime]]:
+    def _read_journal(
+        self, now_ms: int, notes: list[str]
+    ) -> tuple[list[Run], dict[str, datetime], Tracking]:
         cfg = self.cfg
         now = to_dt(now_ms)
         with Journal.open(resolve(cfg.journal), wait_s=5) as journal:
@@ -189,20 +218,22 @@ class Worker:
                 notes.append(f"a decisão da hora foi tomada pela janela ({names}): "
                              "a tarefa agendada não rodou")  # fmt: skip
                 decide_now(cfg, journal, self.rest, self.market(self.rest), now_ms,
-                           git_version())  # fmt: skip
+                           git_version(), cache=self.cache)  # fmt: skip
                 runs, pending, waiting = official_runs(journal, cfg, now)
             for n in pending:
                 tau = slot_at(now, cfg.strategies[n].horizon_h, cfg.rebalance_hour)
                 notes.append(f"{name(n)}: a decisão das {brt(tau)} sai às {brt(tau + delay)}, "
                              "pela tarefa agendada")  # fmt: skip
-        return runs, waiting
+            price_at = cached_opens(self.cache_view) if self.cache_view else None
+            tracking = read_tracking(journal, cfg.reference, price_at)
+        return runs, waiting, tracking
 
     # o retrato da tabela
 
     def snapshot(self) -> Snapshot:
         notes: list[str] = []
-        now_ms = server_time_ms(self.rest)
-        runs, waiting = self.decisions(now_ms, notes)
+        now_ms = self.now_ms()
+        runs, waiting, tracking = self.decisions(now_ms, notes)
         target, _, cancelled = (
             consolidate(runs, self.cfg.allocation, self.cfg.net_min_share) if runs
             else ({}, {}, set())
@@ -235,7 +266,7 @@ class Worker:
         self.last = Snapshot(now=to_dt(now_ms), runs=runs, waiting=waiting, lines=lines,
                              cancelled=cancelled, capital=capital, capital_source=source,
                              account=account, connected=connected, prices_from=prices_from,
-                             specs=specs, notes=notes)  # fmt: skip
+                             specs=specs, notes=notes, tracking=tracking)  # fmt: skip
         return self.last
 
     # o detalhe de uma moeda
@@ -259,10 +290,13 @@ class Worker:
         prices: list[list[float]] = []
         funding: dict[str, Any] | None = None
         try:  # gráfico e funding sempre do mercado real (o demo não tem todos os pares)
-            k = fetch_klines(self.rest, symbol, end - CHART_DAYS * 24 * HOUR_MS, end)
+            cache = self.cache_view  # o que a última coleta guardou: da API, só o que falta
+            start = end - CHART_DAYS * 24 * HOUR_MS
+            k = series(self.rest, cache, symbol, "klines", start, end, end).data
             prices = [[t, c] for t, c in zip(k["open_time"], k["close"], strict=True)
                       if c is not None]  # fmt: skip
-            f = fetch_funding(self.rest, symbol, end - FUNDING_DAYS * 24 * HOUR_MS, end)
+            start = end - FUNDING_DAYS * 24 * HOUR_MS
+            f = series(self.rest, cache, symbol, "funding", start, end, end).data
             now_f = fetch_funding_now(self.rest, symbol)
             funding = {
                 "historico": [[t, r] for t, r in zip(f["time"], f["rate"], strict=True)],
@@ -332,9 +366,86 @@ def reason_view(r: Reason, cfg: SignalsConfig, snap: Snapshot) -> dict[str, Any]
         "n": r.n_ranked, "preco_ref": finite(r.ref_price),
         "desde": epoch_ms(r.since) if r.since else None,
         "preco_entrada": finite(r.since_price), "desde_modo": r.since_mode,
+        "desde_papel": epoch_ms(r.paper_since) if r.paper_since else None,
+        "preco_papel": finite(r.paper_price),
         "media": ref.mean if ref else None, "dp": ref.sd if ref else None,
         "capital_estrategia": cfg.allocation.get(r.strategy, 0.0) * snap.capital,
     }  # fmt: skip
+
+
+ACTIONS = {"comprar", "vender", "reduzir", "fechar"}  # situações que pedem uma ordem
+
+
+def entry_view(e: Entry, price: float | None) -> dict[str, Any]:
+    """Quanto andou a favor desde que a recomendação chegou a você (a 1ª decisão em papel),
+    somando as estratégias, cada uma pesada pela sua fatia do capital. Se o modelo já
+    tinha a posição na reconstrução, a entrada dele vem junto, à parte."""
+    return {
+        "pct": finite(e.move(price)), "preco": finite(e.price()), "desde": epoch_ms(e.since()),
+        "modelo": None if e.mode == "paper" else {
+            "pct": finite(e.move(price, paper=False)), "preco": finite(e.price(paper=False)),
+            "desde": epoch_ms(e.since(paper=False)),
+        },
+        "partes": [{"nome": name(x.strategy), "lado": x.side,
+                    "preco": finite(x.paper_price or x.entry_price),
+                    "desde": epoch_ms(x.paper_ts or x.entry_ts),
+                    "pct": finite(x.move(price, paper=x.paper_ts is not None))}
+                   for x, _ in e.parts],
+    }  # fmt: skip
+
+
+def hit_view(h: HitRate | None) -> dict[str, Any] | None:
+    if h is None or not (h.closed or h.unpriced):
+        return None
+    return {"n": h.closed, "acertos": h.wins, "ganho_medio": finite(h.mean_win),
+            "perda_media": finite(h.mean_loss), "media": finite(h.mean),
+            "sem_preco": h.unpriced}  # fmt: skip
+
+
+def metrics_view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any] | None:
+    """Os números que dizem se dá para confiar: dados, papel × backtest, acerto e giro."""
+    tr = snap.tracking
+    if tr is None:
+        return None
+    f = tr.fetch
+    coleta = None if f is None else {
+        "quando": epoch_ms(f.created_at), "ativos": f.symbols, "do_cache": f.from_cache,
+        "inteiros": f.full_downloads, "pedidos": f.requests, "peso": f.weight,
+        "segundos": finite(f.seconds), "com_preco": f.with_open, "horas_faltando": f.gap_hours,
+        "com_buraco": f.gap_symbols, "revisoes": f.revised, "revisados": f.revised_symbols,
+        "sem_funding": f.no_funding, "fora": f.missing,
+        "ok": f.with_open == f.symbols and not f.gap_hours and not f.no_funding,
+    }  # fmt: skip
+    papel = [{
+        "nome": name(b.strategy), "periodos": b.periods, "liquido": finite(b.net),
+        "esperado": finite(b.expected), "baixa": finite(b.low), "alta": finite(b.high),
+        "situacao": b.status, "queda": finite(b.drawdown), "positivos": b.positive,
+        "atraso_min": finite(b.delay_min),
+        "caminho": [[epoch_ms(t), finite(v)] for t, v in b.path],
+    } for b in tr.bands]  # fmt: skip
+    price = {x.symbol: x.price for x in snap.lines}
+    open_now: dict[str, list[int]] = {}
+    for sp in tr.spells:
+        if sp.exit_ts is None and (m := sp.move(price.get(sp.symbol))) is not None:
+            counts = open_now.setdefault(sp.strategy, [0, 0])
+            counts[0] += 1
+            counts[1] += m > 0
+    hits = {(h.strategy, h.mode): h for h in tr.hits}
+    acerto = [{
+        "nome": name(k), "papel": hit_view(hits.get((k, "paper"))),
+        "reconstrucao": hit_view(hits.get((k, "replay"))),
+        "abertas": open_now.get(k, [0, 0])[0], "abertas_a_favor": open_now.get(k, [0, 0])[1],
+    } for k in cfg.strategies]  # fmt: skip
+    giro = [{"nome": name(t.strategy), "ultimo": finite(t.last), "custo": finite(t.last_cost),
+             "tipico": finite(t.typical),
+             "decisao": epoch_ms(t.decided_at) if t.decided_at else None}
+            for t in tr.turnover]  # fmt: skip
+    to_trade = sum(abs(x.order_usdt) for x in snap.lines
+                   if x.status in ACTIONS and x.order_usdt is not None
+                   and math.isfinite(x.order_usdt))  # fmt: skip
+    return {"coleta": coleta, "papel": papel, "acerto": acerto, "giro": giro,
+            "executar_usdt": to_trade, "custo_lado": cfg.cost_per_side,
+            "alocacao": {name(k): v for k, v in cfg.allocation.items()}}  # fmt: skip
 
 
 def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
@@ -350,10 +461,16 @@ def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
     start = slot_at(snap.now, fastest, cfg.rebalance_hour)
     nxt = min(slot_at(snap.now, s.horizon_h, cfg.rebalance_hour) + timedelta(hours=s.horizon_h)
               for s in cfg.strategies.values())  # fmt: skip
-    lines = []
+    found = entries(snap.tracking.spells, cfg.allocation) if snap.tracking else {}
+    lines, favor, measured = [], 0, 0
     for x in snap.lines:
         line = line_view(x, snap)
         line["porque"] = per_symbol.get(x.symbol, [])
+        e = found.get(x.symbol) if x.weight else None  # só o que está na carteira recomendada
+        line["entrada"] = entry_view(e, x.price) if e else None
+        if line["entrada"] and line["entrada"]["pct"] is not None:
+            measured += 1
+            favor += line["entrada"]["pct"] > 0
         lines.append(line)
     return {
         "agora": epoch_ms(snap.now),
@@ -371,6 +488,8 @@ def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
         "linhas": lines,
         "anulados": sorted(snap.cancelled),
         "avisos": snap.notes,
+        "acerto_agora": {"a_favor": favor, "medidas": measured},
+        "metricas": metrics_view(snap, cfg),
     }  # fmt: skip
 
 

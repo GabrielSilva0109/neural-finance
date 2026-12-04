@@ -30,6 +30,7 @@ from neural_finance.live.carteira import (
     next_run,
 )
 from neural_finance.live.orders import min_capital, plan_orders
+from neural_finance.venues.binance.collect import FetchStats, PanelCache, Quality
 from neural_finance.venues.binance.config import load_crypto_config
 from neural_finance.venues.binance.live import Market, Rest, fetch_market, server_time_ms
 
@@ -132,6 +133,26 @@ def consolidated(
     print("   Quantidades no preço de abertura da hora; confira o preço na hora de executar.")
 
 
+def fetch_text(f: FetchStats) -> str:
+    parts = [f"{f.from_cache} do cache (só as horas novas)", f"{f.full} baixados inteiros"]
+    if f.missing:
+        parts.append(f"{len(f.missing)} que a Binance não tem mais")
+    return (f"Coleta: {', '.join(parts)}; {f.requests} pedidos à API, peso {f.weight} de 2400 "
+            f"no minuto; {f.seconds:.1f} s.")  # fmt: skip
+
+
+def quality_text(q: Quality, f: FetchStats) -> str:
+    """Uma linha; começa com '!' se algo pede atenção (o log é lido de olho)."""
+    items = [f"{q.with_open} de {q.symbols} com o preço da hora"]
+    items.append(f"{q.gap_hours} horas faltando" + (f" ({', '.join(q.gap_symbols[:6])})"
+                                                    if q.gap_hours else ""))  # fmt: skip
+    items.append(f"{f.revised} revisões da Binance" + (f" ({', '.join(f.revised_symbols[:6])})"
+                                                       if f.revised else ""))  # fmt: skip
+    items.append("funding em dia" if not q.no_funding
+                 else f"sem funding em 72 h: {', '.join(q.no_funding[:6])}")  # fmt: skip
+    return ("Dados: " if q.ok else "! Dados: ") + "; ".join(items) + "."
+
+
 def run_once(cfg: SignalsConfig, simulate: bool, redo: bool, capital: float) -> None:
     t0 = time.monotonic()
     data = load_crypto_config()
@@ -144,8 +165,10 @@ def run_once(cfg: SignalsConfig, simulate: bool, redo: bool, capital: float) -> 
     git = git_version()
 
     path = resolve(cfg.journal)
+    # a simulação usa o que estiver guardado, mas não grava nada (nem no cache)
+    cache = PanelCache(resolve(cfg.cache_dir), writable=not simulate) if cfg.cache_dir else None
     with Journal.open(path, scratch=simulate) as journal:
-        done = decide_now(cfg, journal, rest, market, now_ms, git, redo)
+        done = decide_now(cfg, journal, rest, market, now_ms, git, redo, cache)
         panel = done.panel
         print(f"Sinais da carteira · {brt(now, '%d/%m/%Y %H:%M')} Brasília "
               f"({now:%H:%M} UTC) · código {git}" + (" · SIMULAÇÃO, nada gravado" if simulate
@@ -154,6 +177,8 @@ def run_once(cfg: SignalsConfig, simulate: bool, redo: bool, capital: float) -> 
               f"negociados + {done.n_extra} em carteira); "
               f"{int(np.isfinite(panel.open[-1]).sum())} com a barra da hora aberta; "
               f"relógio local {skew:+.1f} s; {time.monotonic() - t0:.0f} s.")  # fmt: skip
+        print(fetch_text(done.fetch))
+        print(quality_text(done.quality, done.fetch))
         if abs(skew) > 60:
             print(f"! O relógio do computador está {skew:+.0f} s diferente do da Binance "
                   "(os horários acima seguem a Binance).")  # fmt: skip

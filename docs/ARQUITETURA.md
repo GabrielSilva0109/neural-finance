@@ -207,12 +207,22 @@ O universo vem de `scripts/cripto/binance_universe.py`: 387 candidatos, inclusiv
 
 `cripto sinais` roda nos rebalanceamentos (01, 09 e 17 UTC = 22h, 06h e 14h em Brasília) e dá as posições das 3 configurações aprovadas, com os parâmetros da rodada 4 ([configs/cripto/sinais.yaml](../configs/cripto/sinais.yaml)). Ele não manda ordem e não usa chave: você executa, se quiser.
 
+A tarefa agendada também roda às 09h, 12h, 15h e 18h em Brasília (desde 03/12/2026). Essas execuções não decidem nada novo: mantêm o cache em dia, tomam a decisão que tiver faltado (computador desligado na hora) e põem no log as quantidades no preço da hora.
+
 **Como funciona.** A cada execução:
-1. Baixa pela API pública as barras de 1 h e o funding dos últimos 110 dias. São os 80 perpétuos de maior volume em 24 h, mais os que estão em carteira.
+1. Busca pela API pública as barras de 1 h e o funding dos últimos 110 dias. São os 80 perpétuos de maior volume em 24 h, mais os que estão em carteira. O que já foi baixado fica no cache (abaixo), e só as horas novas vêm da API.
 2. Monta o painel e decide com as mesmas funções do backtest (`panel_from_frames`, `compute_features`, `eligible`, `decide`, `exposure_for`, `period_result`).
 3. Lê o estado no diário: os pesos em carteira, para a faixa de tolerância, e os retornos passados, para a escala de risco.
 
 O ao vivo é o backtest continuado a partir do diário.
+
+**Cache de barras (`venues/binance/collect.py`, 03/12/2026):** um arquivo por ativo e tipo em `data/cache/binance_1h` (barras e funding), só com barras fechadas.
+- Cada execução busca só as horas novas e baixa de novo as últimas 24 h guardadas, para pegar correções da Binance. O que mudou é contado como revisão.
+- Uma vez por semana cada ativo vem inteiro de novo e é conferido. Arquivo estragado é baixado de novo, e ativo novo na lista vem inteiro.
+- Guarda 150 dias e nunca corta dentro da janela pedida.
+- A janela e o `--simular` só leem o cache. Quem grava é a tarefa.
+- A conexão HTTPS é reaproveitada (keep-alive), com até 16 pedidos em paralelo. Se a API passar do limite de peso do minuto, o código espera o minuto virar.
+- Medido em 03/12/2026: com o cache, a coleta leva 3,4 a 3,7 s e pesa 124 a 152 (o limite é 2.400 por minuto). Sem ele, leva 6 s e pesa 1.600. Antes do cache e do keep-alive, levava 15 s.
 
 **Ordens consolidadas:** para executar, as 3 estratégias são somadas, com 1/3 do capital para cada uma. Às vezes uma compra o que a outra vende: o funding vende as moedas que mais subiram, porque nelas o funding é alto, e o momentum compra essas mesmas moedas. Se o líquido de um ativo for menor que 25% da soma do que cada estratégia pede, ele não é operado, porque o custo não compensa. O registro em papel não muda: cada estratégia continua medida separada.
 
@@ -220,11 +230,13 @@ O ao vivo é o backtest continuado a partir do diário.
 - O painel da API e o painel do histórico baixado são iguais em 100% dos valores (25 ativos, cerca de 2.450 horas). As features batem até 1e-16.
 - Um teste roda o ao vivo hora a hora sobre um mercado sintético e compara com o backtest contínuo. A comparação vale com e sem buraco, e decisões e resultados batem exatamente.
 - O mesmo teste falha se o estado do diário for ignorado, ou se a decisão olhar a barra ainda aberta.
+- O painel montado com o cache é igual ao baixado inteiro: 0 diferenças em preço, volume e funding nos 80 ativos. Isso foi conferido ao vivo, inclusive depois da virada da hora com uma cobrança de funding nova.
 
-**Diário:** `data/journal/cripto.duckdb`, com três tabelas:
+**Diário:** `data/journal/cripto.duckdb`, com quatro tabelas:
 - `decisions`: uma linha por rebalanceamento e estratégia;
 - `positions`: todos os elegíveis, com a nota e o valor da feature, inclusive os que ficaram de fora;
-- `outcomes`: o resultado de cada período quando ele termina.
+- `outcomes`: o resultado de cada período quando ele termina;
+- `fetches`: uma linha por coleta de uma decisão. Guarda quantos ativos vieram do cache e quantos inteiros, os pedidos, o peso e o tempo, quantos ativos têm o preço da hora, as horas faltando, as revisões da Binance e os ativos sem funding. O `sinais` mostra isso nas linhas "Coleta" e "Dados", com "!" quando falta algo.
 
 A coluna `mode` separa `paper` (sinal dado na hora) de `replay` (reconstrução com dados passados). A reconstrução aquece o estado na primeira execução e cobre os rebalanceamentos perdidos com o computador desligado. Ela nunca entra no acompanhamento.
 
@@ -243,8 +255,18 @@ A coluna `mode` separa `paper` (sinal dado na hora) de `replay` (reconstrução 
 - **Detalhe de uma moeda** (`live/asset.py`): para cada estratégia, a posição da moeda no ranking do seu lado (entra até a 5ª, fica até a 10ª), o valor da feature, o peso e a escala de risco. A entrada do modelo é a abertura da hora da primeira decisão seguida com a posição do mesmo lado. Antes do papel começar, essa decisão é da reconstrução. Mostra ainda o gráfico do preço com as entradas, o funding (próxima taxa, quem paga, a soma de 72 h usada no ranking) e, com o demo, a entrada, o resultado aberto e a liquidação da sua posição.
 - **Sem alvo nem stop:** o modelo não define preço-alvo, stop nem ganho por moeda. A saída é a abertura do rebalanceamento em que a moeda passa do 10º lugar. O "o que esperar" mostra a média e o desvio por período do backtest de cada estratégia, que valem para a carteira dela inteira, não para a moeda.
 - **Execução:** você executa no app. A janela não envia ordens.
+- **Desde a entrada** (`live/tracking.py`): quanto o preço andou a favor desde que a recomendação chegou a você, isto é, desde a abertura da 1ª decisão em papel da posição. Com mais de uma estratégia no mesmo ativo, cada uma pesa pela sua fatia do capital. Se o modelo já tinha a posição na reconstrução, a entrada dele aparece à parte, na dica e no detalhe ("Entrada do modelo"). É só o preço: sem custo e sem funding. Ao lado do título, o placar conta quantas recomendações de agora estão a favor.
+- **Como está indo:** o papel contra a faixa do backtest, o acerto das posições encerradas, o giro e o custo da última decisão, e a qualidade da última coleta. Cada cartão tem "Ver os números".
+- **Largura:** a tabela muda de forma pela largura da própria lista (container query). São três formas: larga; compacta, com as estratégias empilhadas e "na conta" embaixo da quantidade; e cartões, dois por linha quando cabem. Na janela padrão, de 1.100 px, aparece a compacta.
+- **Relógio:** a diferença para o relógio da Binance é lida a cada 10 min, não a cada 5 s.
 
-**Acompanhamento:** `cripto acompanhamento` soma o líquido dos períodos em papel de cada estratégia. Depois compara com a faixa do backtest: n × média ± 2 desvios × √n, por período, como está em `reference` no config.
+**Acompanhamento:** `cripto acompanhamento` soma o líquido dos períodos em papel de cada estratégia. Depois compara com a faixa do backtest: n × média ± 2 desvios × √n, por período, como está em `reference` no config. Mostra também:
+- **Acerto das posições:** uma posição é uma sequência de decisões seguidas da mesma estratégia com o ativo do mesmo lado. Vai da abertura da hora em que entrou à da hora em que saiu. Ela sai quando o ativo muda de lado ou some da decisão; nesse caso, o preço da saída vem do cache. Acertou se o preço andou a favor. É o acerto da direção, sem custo e sem funding: nas estratégias de funding, parte do ganho é a taxa recebida, e esta conta não a pega.
+- **Papel × reconstrução:** em papel, a posição conta da 1ª decisão em papel até a saída, mesmo que o modelo já a tivesse antes. A reconstrução conta só as posições inteiras de antes do papel. Saída sem preço no cache fica fora da conta e aparece como "sem preço de saída".
+- **Giro:** quanto a última decisão em papel mexeu na carteira (soma de \|peso novo − antigo\|) e o custo disso, contra o giro médio da reconstrução. A 1ª decisão em papel monta a carteira do zero, por isso gira mais.
+- **Última coleta:** a tabela `fetches`.
+
+O duckdb 2 tirou o `.pl()` dos resultados, e por isso o diário lê as tabelas pelo Arrow. Sem essa troca, o `acompanhamento` quebrava com o duckdb 2.0.1.
 
 **Critério para terminar (fase 3):** pelo menos 4 semanas, até 31/12/2026, com três condições:
 - cada estratégia fica acima do limite inferior da faixa;

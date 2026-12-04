@@ -162,19 +162,42 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .card-sub { margin: 0; font-size: 12.5px; color: var(--texto-3); display: flex; align-items: center; gap: 6px; }
 
 /* ---------- lista de ordens ---------- */
-.lista { padding: 0 8px 10px; }
+/* A tabela muda de forma pela largura da própria lista (container query), não da janela:
+   larga (uma coluna por campo), compacta (colunas justas, estratégias empilhadas e "na conta"
+   embaixo da quantidade) e, quando nem a compacta cabe, cartões. Os limites somam os
+   mínimos das colunas + espaços + 24px do recuo da linha. */
+.lista { padding: 0 8px 10px; container: lista / inline-size; }
 .linha {
-  --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) 92px minmax(150px, 1.25fr) 18px;
+  --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) minmax(108px, .85fr) 92px minmax(150px, 1.25fr) 18px;
+  --cols-compacta: minmax(108px, 1.2fr) 132px minmax(120px, 1fr) minmax(84px, .85fr) minmax(72px, .8fr) minmax(92px, .85fr) 72px minmax(100px, 1.1fr) 18px;
   display: grid; grid-template-columns: var(--cols); align-items: center; gap: 12px;
   padding: 10px 12px; border-radius: 12px; position: relative; min-width: 0;
 }
 .lista.com-conta .linha {
-  --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) 92px 96px minmax(140px, 1.1fr) 18px;
+  --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) minmax(108px, .85fr) 92px 96px minmax(140px, 1.1fr) 18px;
 }
 .col-conta { display: none; }
 .lista.com-conta .col-conta { display: block; }
+@container lista (min-width: 902px) and (max-width: 1065px) {  /* sem a conta, a larga pede 1066px */
+  .linha { --cols: var(--cols-compacta); column-gap: 10px; }
+}
+@container lista (min-width: 902px) and (max-width: 1163px) {  /* com a conta, 1164px */
+  .lista.com-conta .linha { --cols: var(--cols-compacta); column-gap: 10px; }
+  .lista.com-conta .linha-cabeca .col-conta { display: none; }
+  .lista.com-conta .grupo .linha {
+    row-gap: 2px;
+    grid-template-areas: "moeda acao qtd valor preco entrada peso porque seta" "moeda acao conta valor preco entrada peso porque seta";
+  }
+  .lista.com-conta .grupo .c-moeda { grid-area: moeda; } .lista.com-conta .grupo .c-acao { grid-area: acao; }
+  .lista.com-conta .grupo .c-qtd { grid-area: qtd; } .lista.com-conta .grupo .c-valor { grid-area: valor; }
+  .lista.com-conta .grupo .c-preco { grid-area: preco; } .lista.com-conta .grupo .c-entrada { grid-area: entrada; }
+  .lista.com-conta .grupo .c-peso { grid-area: peso; } .lista.com-conta .grupo .c-porque { grid-area: porque; }
+  .lista.com-conta .grupo .c-seta { grid-area: seta; }
+  .lista.com-conta .grupo .c-conta { grid-area: conta; text-align: left; font-size: 11.5px; color: var(--texto-3); }
+  .lista.com-conta .grupo .c-conta::before { content: 'na conta '; }
+}
 .linha-cabeca { font-size: 12px; color: var(--texto-3); padding-top: 2px; padding-bottom: 6px; }
-.linha-cabeca .dir, .c-valor, .c-preco, .c-peso, .c-conta { text-align: right; }
+.linha-cabeca .dir, .c-valor, .c-preco, .c-entrada, .c-peso, .c-conta { text-align: right; }
 .grupo { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .grupo .linha { transition: background var(--dur-rapida); }
 @media (hover: hover) { .grupo .linha:hover { background: var(--superficie-2); } .grupo .linha:hover .c-seta { color: var(--texto); transform: translateX(2px); } }
@@ -224,18 +247,19 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .c-seta { color: var(--texto-3); transition: color var(--dur-rapida), transform var(--dur-rapida); }
 .nada { margin: 0 12px 8px; padding: 12px 14px; border-radius: 12px; background: var(--compra-fundo); color: var(--compra-texto); font-weight: 600; display: flex; gap: 8px; align-items: center; }
 
-@media (max-width: 860px) {
+@container lista (max-width: 901px) {  /* nem a compacta cabe: cartões, dois por linha se der */
   .linha-cabeca { display: none; }
-  .grupo { gap: 8px; }
+  .grupo { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
   .grupo .linha, .lista.com-conta .grupo .linha {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "moeda acao" "qtd valor" "preco peso" "porque porque";
+    grid-template-areas: "moeda acao" "qtd valor" "preco entrada" "porque peso";
     row-gap: 10px; padding: 14px; border: 1px solid var(--borda);
   }
-  .lista.com-conta .grupo .linha { grid-template-areas: "moeda acao" "qtd valor" "preco peso" "conta conta" "porque porque"; }
+  .lista.com-conta .grupo .linha { grid-template-areas: "moeda acao" "qtd valor" "preco entrada" "conta peso" "porque porque"; }
   .c-moeda { grid-area: moeda; } .c-acao { grid-area: acao; justify-self: end; }
   .c-qtd { grid-area: qtd; } .c-valor { grid-area: valor; justify-self: end; }
-  .c-preco { grid-area: preco; text-align: left; } .c-peso { grid-area: peso; justify-self: end; }
+  .c-preco { grid-area: preco; text-align: left; } .c-entrada { grid-area: entrada; justify-self: end; }
+  .c-peso { grid-area: peso; justify-self: end; }
   .c-conta { grid-area: conta; text-align: left; } .c-porque { grid-area: porque; }
   .c-seta { display: none; }
   .c[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--texto-3); margin-bottom: 1px; }
@@ -259,6 +283,62 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .como-ler[open] summary .seta-abre { transform: rotate(90deg); }
 .como-ler ol { margin: 0; padding: 0 24px 18px 44px; color: var(--texto-2); display: grid; gap: 8px; }
 .como-ler b { color: var(--texto); font-weight: 600; }
+
+/* ---------- desde a entrada e placar ---------- */
+.c-entrada { display: grid; justify-items: end; }
+.entrada { font-weight: 650; }
+.titulo-linha { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; min-width: 0; }
+.placar {
+  display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; border-radius: 999px;
+  background: var(--superficie-2); border: 1px solid var(--borda); font-size: 12.5px; font-weight: 600;
+  color: var(--texto-2); white-space: nowrap; cursor: help; font-variant-numeric: tabular-nums;
+}
+.placar-barra, .placar-linha { display: flex; gap: 2px; }
+.placar-barra { width: 48px; height: 6px; }
+.placar-linha { height: 8px; }
+.placar-barra span, .placar-linha span { height: 100%; min-width: 3px; }
+.placar-barra span:first-child, .placar-linha span:first-child { border-radius: 4px 0 0 4px; }
+.placar-barra span:last-child, .placar-linha span:last-child { border-radius: 0 4px 4px 0; }
+.placar-barra span:only-child, .placar-linha span:only-child { border-radius: 4px; }
+.a-favor { background: var(--compra); }
+.contra { background: var(--venda); }
+
+/* ---------- como está indo ---------- */
+.metricas-grade { display: grid; gap: 12px; padding: 2px 16px 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.met { background: var(--superficie-2); border: 1px solid var(--borda); border-radius: var(--raio); padding: 14px 16px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+.met > h3 { font-size: 12px; font-weight: 650; color: var(--texto-3); text-transform: uppercase; letter-spacing: .06em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.met-linha { display: grid; gap: 8px; min-width: 0; }
+.met-linha + .met-linha { border-top: 1px solid var(--borda); padding-top: 12px; }
+.met-acerto { display: grid; gap: 6px; }
+.met-topo { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; }
+.met-topo strong { font-size: 14px; font-weight: 650; }
+.met-texto { margin: 0; font-size: 12.5px; color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.met-texto b { color: var(--texto); font-weight: 600; }
+.met-nota { margin: 0; font-size: 12px; color: var(--texto-3); }
+.selo {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 650; letter-spacing: 0; text-transform: none;
+  background: var(--neutro-fundo); color: var(--texto-2); white-space: nowrap;
+}
+.selo.bom { background: var(--compra-fundo); color: var(--compra-texto); }
+.selo.ruim { background: var(--venda-fundo); color: var(--venda-texto); }
+.selo.atencao { background: var(--ajuste-fundo); color: var(--ajuste-texto); }
+.faixa { position: relative; height: 24px; margin: 2px 6px; }
+.faixa-trilho { position: absolute; left: -6px; right: -6px; top: 50%; height: 2px; margin-top: -1px; background: var(--superficie-3); border-radius: 2px; }
+.faixa-banda { position: absolute; top: 4px; bottom: 4px; background: var(--grafico-faixa); border: 1px solid color-mix(in srgb, var(--serie) 45%, transparent); border-radius: 4px; }
+.faixa-zero { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--borda-forte); }
+.faixa-esperado { position: absolute; top: 3px; bottom: 3px; width: 2px; margin-left: -1px; background: var(--texto-2); border-radius: 1px; }
+.faixa-ponto { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; background: var(--serie); box-shadow: 0 0 0 2px var(--superficie-2); transform: translate(-50%, -50%); }
+.legenda-faixa { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--texto-3); }
+.legenda-faixa span { display: inline-flex; align-items: center; gap: 6px; }
+.chave-ponto { width: 10px; height: 10px; border-radius: 50%; background: var(--serie); }
+.chave-esperado { width: 2px; height: 12px; border-radius: 1px; background: var(--texto-2); }
+.chave-banda { width: 16px; height: 10px; border-radius: 3px; background: var(--grafico-faixa); border: 1px solid color-mix(in srgb, var(--serie) 45%, transparent); }
+.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: 13px; color: var(--texto-2); }
+.checklist li { display: flex; gap: 8px; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
+.checklist .icone { margin-top: 2px; }
+.checklist .ok { color: var(--compra-texto); }
+.checklist .alerta { color: var(--ajuste-texto); }
 
 /* ---------- painel de detalhe ---------- */
 .veu { position: fixed; inset: 0; z-index: 40; background: var(--veu); opacity: 0; transition: opacity var(--dur) var(--curva-saida); }
@@ -354,9 +434,13 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .grafico-caixa.ativo .g-barra:not(.realce) { opacity: .55; }
 .numeros summary { cursor: pointer; font-size: 12.5px; color: var(--texto-2); width: fit-content; border-radius: 6px; }
 .numeros table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
-.numeros th { text-align: left; font-weight: 600; color: var(--texto-3); padding: 4px 0; }
-.numeros td { padding: 4px 0; border-top: 1px solid var(--borda); font-variant-numeric: tabular-nums; color: var(--texto-2); }
-.numeros td:last-child, .numeros th:last-child { text-align: right; }
+.numeros th { text-align: left; font-weight: 600; color: var(--texto-3); padding: 4px 0 4px 12px; vertical-align: bottom; }
+.numeros td { padding: 4px 0 4px 12px; border-top: 1px solid var(--borda); font-variant-numeric: tabular-nums; color: var(--texto-2); white-space: nowrap; }
+.numeros th:first-child, .numeros td:first-child { padding-left: 0; }
+.numeros td:first-child { white-space: normal; }
+.numeros { min-width: 0; }  /* a tabela larga rola dentro dela, sem alargar o cartão */
+.numeros-rolagem { overflow-x: auto; }
+.numeros th + th, .numeros td + td { text-align: right; }
 
 .dica {
   position: fixed; z-index: 60; pointer-events: none; display: grid; gap: 2px; min-width: 120px; padding: 8px 11px;
@@ -434,7 +518,10 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 
   <section class="card" aria-labelledby="titulo-ordens">
     <div class="card-cabeca">
-      <h2 id="titulo-ordens">O que fazer agora <span class="contador" id="contador" hidden></span></h2>
+      <div class="titulo-linha">
+        <h2 id="titulo-ordens">O que fazer agora <span class="contador" id="contador" hidden></span></h2>
+        <span class="placar" id="placar" hidden></span>
+      </div>
       <p class="card-sub" id="fonte-precos">Clique numa moeda para ver o porquê</p>
     </div>
     <div class="vazio" id="vazio">
@@ -450,7 +537,7 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
     <div class="lista" id="lista" hidden>
       <div class="linha linha-cabeca" aria-hidden="true">
         <span>Moeda</span><span>O que fazer</span><span>Quantidade</span><span class="dir">Valor</span>
-        <span class="dir">Preço agora</span><span class="dir">% do capital</span><span class="dir col-conta">Na conta</span>
+        <span class="dir">Preço agora</span><span class="dir">Desde a entrada</span><span class="dir">% do capital</span><span class="dir col-conta">Na conta</span>
         <span>Estratégias</span><span></span>
       </div>
       <p class="nada" id="nada" hidden><span class="icone" data-icone="ok"></span>Nada a executar: a carteira já está no alvo.</p>
@@ -468,12 +555,21 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
     <div class="chips" id="anulados-lista"></div>
   </section>
 
+  <section class="card" id="metricas" hidden aria-labelledby="titulo-metricas">
+    <div class="card-cabeca">
+      <h2 id="titulo-metricas">Como está indo</h2>
+      <p class="card-sub">O papel contra o backtest, o acerto das posições, o giro e os dados da última coleta</p>
+    </div>
+    <div class="metricas-grade" id="metricas-grade"></div>
+  </section>
+
   <details class="card como-ler">
     <summary><span class="icone seta-abre" data-icone="seta"></span>Como ler esta janela</summary>
     <ol>
       <li>As estratégias decidem às <b>22h, 06h e 14h</b> (Brasília). Cada uma escolhe 5 moedas para comprar e 5 para vender. Entre esses horários a decisão não muda.</li>
       <li>A cada 5 segundos a janela pega o <b>preço de agora</b> e transforma a decisão (% do capital) em quantidade: % × capital ÷ preço, arredondado ao lote da Binance. Por isso a quantidade muda um pouco entre as atualizações.</li>
       <li>Com a conta demo conectada, a janela desconta o que você já tem: a quantidade é só <b>o que falta</b>.</li>
+      <li><b>Desde a entrada</b>: quanto o preço andou a favor (+) ou contra (−) da posição desde a recomendação, isto é, a 1ª decisão em papel com ela. Só o preço, sem custo e sem funding. O placar ao lado do título conta quantas moedas estão a favor agora.</li>
       <li><b>Clique numa moeda</b> para ver por que ela foi escolhida, o preço de entrada do modelo, o funding, a regra de saída e o que esperar.</li>
       <li><b>Reduzir e Fechar</b>: marque Reduce-Only no app, para não abrir posição do outro lado.</li>
     </ol>
@@ -643,7 +739,9 @@ function render(d) {
   renderResumo(d);
   renderAvisos(d);
   renderLinhas(d);
+  renderPlacar(d);
   renderAnulados(d);
+  renderMetricas(d);
   atualizaDetalheAoVivo(d);
   st.primeira = false;
   tick();
@@ -769,8 +867,10 @@ function criaLinha(ativo) {
     copiar: h('button', {class: 'copiar', type: 'button'}, icone('copiar')),
     valor: h('span', {class: 'num'}), nota: h('small', {class: 'c-nota'}),
     preco: h('span', {class: 'preco num'}), peso: h('span', {class: 'num'}), conta: h('span', {class: 'num'}),
+    entrada: h('span', {class: 'entrada num'}), entradaNota: h('small', {class: 'c-nota'}),
     porque: h('span', {class: 'porque'}),
   };
+  r.entradaCel = h('div', {class: 'c c-entrada', 'data-label': 'Desde a entrada'}, r.entrada, r.entradaNota);
   r.abrir.addEventListener('click', () => abrirDetalhe(ativo, r.abrir));
   r.copiar.addEventListener('click', (ev) => { ev.stopPropagation(); copiar(li.linha); });
   li.append(
@@ -779,6 +879,7 @@ function criaLinha(ativo) {
     h('div', {class: 'c c-qtd', 'data-label': 'Quantidade'}, h('span', {class: 'qtd'}, h('span', {class: 'qtd-texto'}, r.qtd, ' ', r.unidade, r.lado), r.copiar)),
     h('div', {class: 'c c-valor', 'data-label': 'Valor'}, r.valor, r.nota),
     h('div', {class: 'c c-preco', 'data-label': 'Preço agora'}, r.preco),
+    r.entradaCel,
     h('div', {class: 'c c-peso', 'data-label': '% do capital'}, r.peso),
     h('div', {class: 'c c-conta col-conta', 'data-label': 'Na conta'}, r.conta),
     h('div', {class: 'c c-porque'}, r.porque),
@@ -809,6 +910,7 @@ function preencheLinha(li, l, d) {
   r.preco.textContent = fmt.preco(l.preco);
   if (antes != null && l.preco != null && l.preco !== antes) pisca(r.preco, l.preco > antes ? 'sobe' : 'desce');
   st.precos.set(l.ativo, l.preco);
+  preencheEntrada(r, l);
   r.peso.textContent = l.peso ? fmt.pct(l.peso, 2) : '0%';
   r.conta.textContent = l.na_conta == null ? '—' : l.na_conta ? `${l.na_conta > 0 ? '▲' : '▼'} ${qtd(l.na_conta, l.lote)}` : '0';
   const chave = JSON.stringify(l.porque);
@@ -817,8 +919,154 @@ function preencheLinha(li, l, d) {
     r.porque.replaceChildren(...(l.porque || []).map((p) => h('span', {class: 'tag', title: `${p.nome} ${p.peso > 0 ? 'compra' : 'vende'} ${fmt.pct(Math.abs(p.peso), 2, false)} do capital`},
       h('span', {class: 'tag-seta ' + (p.peso > 0 ? 'compra' : 'venda'), 'aria-hidden': 'true'}, p.peso > 0 ? '▲' : '▼'), CURTO[p.nome] || p.nome)));
   }
-  r.abrir.setAttribute('aria-label', `${l.moeda}: ${rotulo(l, d)} ${qtd(q, l.lote)}. Ver detalhes`);
+  const desde = l.entrada?.pct != null ? ` ${fmt.pct(l.entrada.pct, 2)} desde a entrada.` : '';
+  r.abrir.setAttribute('aria-label', `${l.moeda}: ${rotulo(l, d)} ${qtd(q, l.lote)}.${desde} Ver detalhes`);
   li.classList.toggle('apagada', !acao);
+}
+
+// ---------- desde a entrada ----------
+function quando(ms) {  // a hora, se foi hoje; senão o dia
+  return fmt.dia(ms) === fmt.dia(agora()) ? fmt.hora(ms) : fmt.dia(ms);
+}
+function preencheEntrada(r, l) {
+  const e = l.entrada;
+  if (!e || e.pct == null) {
+    r.entrada.className = 'entrada num'; r.entrada.textContent = '—'; r.entradaNota.textContent = '';
+    r.entradaCel.title = l.peso ? 'Sem preço de entrada para comparar' : 'Fora da carteira recomendada';
+    return;
+  }
+  r.entrada.className = 'entrada num ' + (e.pct > 0 ? 'sobe' : e.pct < 0 ? 'desce' : '');
+  r.entrada.textContent = fmt.pct(e.pct, 2);
+  r.entradaNota.textContent = `${e.pct > 0 ? 'a favor' : e.pct < 0 ? 'contra' : 'no zero'} · ${quando(e.desde)}`;
+  const partes = e.partes.map((x) => `${x.nome}: ${x.lado > 0 ? 'compra' : 'venda'} desde ${fmt.diaHora(x.desde)}, a ${fmt.preco(x.preco)} (${fmt.pct(x.pct, 2)})`);
+  const modelo = e.modelo ? `\nAntes do papel, o modelo já tinha a posição (reconstrução, desde ${fmt.diaHora(e.modelo.desde)}): ${fmt.pct(e.modelo.pct, 2)} desde lá.` : '';
+  r.entradaCel.title = `A favor (+) ou contra (−) da posição, desde a recomendação.\n${partes.join('\n')}${modelo}\nSó o preço: sem custo e sem funding.`;
+}
+function renderPlacar(d) {
+  const p = d.acerto_agora, el = $('placar');
+  el.hidden = !p?.medidas;
+  if (el.hidden) return;
+  const chave = `${p.a_favor}/${p.medidas}`;
+  if (st.chaves.placar === chave) return;
+  st.chaves.placar = chave;
+  const contra = p.medidas - p.a_favor;
+  el.replaceChildren(h('span', {class: 'placar-barra', 'aria-hidden': 'true'},
+    p.a_favor ? h('span', {class: 'a-favor', style: `flex:${p.a_favor}`}) : null,
+    contra ? h('span', {class: 'contra', style: `flex:${contra}`}) : null), `${p.a_favor} de ${p.medidas} a favor`);
+  el.title = 'Acerto agora: das moedas na carteira recomendada, quantas andaram a favor desde a recomendação (só o preço, sem custo e sem funding).';
+  el.setAttribute('aria-label', `Acerto agora: ${p.a_favor} de ${p.medidas} moedas a favor desde a entrada`);
+}
+
+// ---------- como está indo ----------
+const SITUACAO = {
+  'dentro': ['', 'dentro da faixa', ''], 'abaixo': ['▼', 'abaixo da faixa', 'ruim'],
+  'acima': ['▲', 'acima da faixa', 'bom'], 'sem dados': ['', 'sem períodos ainda', ''],
+};
+function renderMetricas(d) {
+  const m = d.metricas, sec = $('metricas');
+  sec.hidden = !m;
+  if (!m) return;
+  const chave = JSON.stringify(m);
+  if (st.chaves.metricas === chave) return;
+  st.chaves.metricas = chave;
+  const grade = $('metricas-grade');
+  const abertos = new Set([...grade.querySelectorAll('details[data-chave]')].filter((x) => x.open).map((x) => x.dataset.chave));
+  grade.replaceChildren(metPapel(m), metAcerto(m), metGiro(m), metDados(m));
+  for (const x of grade.querySelectorAll('details[data-chave]')) x.open = abertos.has(x.dataset.chave);
+}
+function selo(texto, tipo = '', seta = '') { return h('span', {class: `selo ${tipo}`}, seta ? `${seta} ${texto}` : texto); }
+function cartaoMet(id, titulo) { return h('section', {class: 'met', 'aria-labelledby': id}, h('h3', {id}, titulo)); }
+function tabelaNumeros(chave, cabeca, linhas) {
+  return h('details', {class: 'numeros', 'data-chave': chave}, h('summary', {}, 'Ver os números'),
+    h('div', {class: 'numeros-rolagem'}, h('table', {}, h('thead', {}, h('tr', {}, ...cabeca.map((c) => h('th', {}, c)))),
+      h('tbody', {}, ...linhas.map((l) => h('tr', {}, ...l.map((c) => h('td', {}, c))))))));
+}
+function metPapel(m) {
+  const box = cartaoMet('met-papel', 'Papel × backtest');
+  for (const b of m.papel) {
+    const [seta, texto, tipo] = SITUACAO[b.situacao] || ['', b.situacao, ''];
+    const linha = h('div', {class: 'met-linha'}, h('div', {class: 'met-topo'}, h('strong', {}, b.nome), selo(texto, tipo, seta)));
+    if (!b.periodos) linha.append(h('p', {class: 'met-nota'}, 'O 1º período em papel fecha na decisão seguinte; daí em diante, o líquido somado é comparado com a faixa.'));
+    else linha.append(faixaBarra(b), h('p', {class: 'met-texto'},
+      `Líquido ${fmt.pct(b.liquido, 2)} em ${b.periodos} ${b.periodos === 1 ? 'período' : 'períodos'} · faixa ${fmt.pct(b.baixa, 2)} a ${fmt.pct(b.alta, 2)} · ${b.positivos} positivos`));
+    box.append(linha);
+  }
+  if (m.papel.some((b) => b.periodos)) {
+    box.append(h('div', {class: 'legenda-faixa'}, h('span', {}, h('i', {class: 'chave-ponto'}), 'líquido em papel'),
+      h('span', {}, h('i', {class: 'chave-esperado'}), 'esperado'), h('span', {}, h('i', {class: 'chave-banda'}), 'faixa (± 2 desvios)')));
+  }
+  box.append(h('p', {class: 'met-nota'}, 'Faixa do backtest (rodada 4), somando os períodos encerrados, em fração do capital de cada estratégia. Abaixo dela por muito tempo, a vantagem pode não existir.'),
+    tabelaNumeros('papel', ['Estratégia', 'Períodos', 'Líquido', 'Esperado', 'Queda máx.', 'Atraso médio'],
+      m.papel.map((b) => [b.nome, String(b.periodos), ...(b.periodos  // sem período encerrado, não há o que somar
+        ? [fmt.pct(b.liquido, 2), fmt.pct(b.esperado, 2), fmt.pct(b.queda, 2, false)] : ['—', '—', '—']),
+        b.atraso_min == null ? '—' : `${fmt.num(b.atraso_min, 0)} min`])));
+  return box;
+}
+function faixaBarra(b) {
+  const lo = Math.min(b.baixa, b.liquido, 0), hi = Math.max(b.alta, b.liquido, 0);
+  const folga = (hi - lo) * 0.06 || 0.001, a = lo - folga, z = hi + folga;
+  const x = (v) => `${((v - a) / (z - a) * 100).toFixed(2)}%`;
+  return h('div', {class: 'faixa', role: 'img', 'aria-label': `líquido ${fmt.pct(b.liquido, 2)}; faixa de ${fmt.pct(b.baixa, 2)} a ${fmt.pct(b.alta, 2)}; esperado ${fmt.pct(b.esperado, 2)}`},
+    h('span', {class: 'faixa-trilho'}),
+    h('span', {class: 'faixa-banda', style: `left:${x(b.baixa)};width:calc(${x(b.alta)} - ${x(b.baixa)})`, title: `faixa ${fmt.pct(b.baixa, 2)} a ${fmt.pct(b.alta, 2)}`}),
+    h('span', {class: 'faixa-zero', style: `left:${x(0)}`}),
+    h('span', {class: 'faixa-esperado', style: `left:${x(b.esperado)}`, title: `esperado ${fmt.pct(b.esperado, 2)}`}),
+    h('span', {class: 'faixa-ponto', style: `left:${x(b.liquido)}`, title: `líquido ${fmt.pct(b.liquido, 2)}`}));
+}
+function metAcerto(m) {
+  const box = cartaoMet('met-acerto', 'Acerto das posições');
+  for (const a of m.acerto) {
+    if (!a.papel && !a.reconstrucao && !a.abertas) continue;
+    box.append(h('div', {class: 'met-linha'},
+      h('div', {class: 'met-topo'}, h('strong', {}, a.nome), a.abertas ? selo(`abertas: ${a.abertas_a_favor} de ${a.abertas} a favor`) : null),
+      textoAcerto('Em papel', a.papel, 'nenhuma encerrada ainda'),
+      textoAcerto('Reconstrução', a.reconstrucao, 'nenhuma encerrada')));
+  }
+  if (box.childElementCount === 1) box.append(h('p', {class: 'met-texto'}, 'Nenhuma posição ainda.'));
+  box.append(h('p', {class: 'met-nota'}, 'Acertou: o preço andou a favor da posição, da entrada à saída. Só o preço, sem custo e sem funding (nas de funding, parte do ganho é a taxa recebida). Em papel conta da 1ª recomendação; a reconstrução é o que o modelo teria feito antes do papel começar.'));
+  return box;
+}
+function textoAcerto(rotulo, x, vazio) {
+  const semPreco = x?.sem_preco ? ` (${x.sem_preco} sem preço de saída)` : '';
+  if (!x?.n) return h('p', {class: 'met-texto'}, `${rotulo}: ${vazio}${semPreco}.`);
+  const contra = x.n - x.acertos;
+  return h('div', {class: 'met-acerto'},
+    h('p', {class: 'met-texto'}, h('b', {}, `${rotulo}: ${x.acertos} de ${x.n} a favor (${fmt.pct(x.acertos / x.n, 0, false)})`),
+      ` · ganho médio ${fmt.pct(x.ganho_medio, 1)} · perda média ${fmt.pct(x.perda_media, 1)}${semPreco}`),
+    h('div', {class: 'placar-linha', role: 'img', 'aria-label': `${x.acertos} a favor, ${contra} contra`},
+      x.acertos ? h('span', {class: 'a-favor', style: `flex:${x.acertos}`}) : null,
+      contra ? h('span', {class: 'contra', style: `flex:${contra}`}) : null));
+}
+function metGiro(m) {
+  const box = cartaoMet('met-giro', 'Giro e custo');
+  for (const g of m.giro) {
+    if (g.ultimo == null) continue;
+    box.append(h('div', {class: 'met-linha'},
+      h('div', {class: 'met-topo'}, h('strong', {}, g.nome), g.decisao ? h('span', {class: 'met-nota'}, `decisão das ${fmt.hora(g.decisao)}`) : null),
+      h('p', {class: 'met-texto'}, `Mexeu em ${fmt.pct(g.ultimo, 1, false)} do capital da estratégia (típico ${g.tipico == null ? '—' : fmt.pct(g.tipico, 1, false)}) · custo ${fmt.pct(g.custo, 3, false)}`)));
+  }
+  const custo = m.executar_usdt * m.custo_lado;
+  box.append(h('div', {class: 'met-linha'}, h('div', {class: 'met-topo'}, h('strong', {}, 'Para executar agora')),
+    h('p', {class: 'met-texto'}, m.executar_usdt ? `${fmt.usdt(m.executar_usdt)} em ordens · custo estimado ${fmt.usdt(custo)} (${fmt.pct(m.custo_lado, 2, false)} por lado)` : 'Nada a executar: a carteira já está no alvo.')),
+    h('p', {class: 'met-nota'}, 'Giro: a soma das mudanças de peso na decisão. A 1ª decisão em papel monta a carteira do zero, por isso gira mais que o típico da reconstrução.'));
+  return box;
+}
+function metDados(m) {
+  const c = m.coleta, box = cartaoMet('met-dados', 'Dados da última coleta');
+  if (!c) {
+    box.append(h('p', {class: 'met-texto'}, 'A próxima decisão registra a coleta: quantas moedas vieram completas, horas faltando e correções da Binance.'));
+    return box;
+  }
+  box.firstChild.append(c.ok ? selo('completos', 'bom', '✓') : selo('atenção', 'atencao', '!'));
+  const item = (ok, texto) => h('li', {}, icone(ok ? 'ok' : 'alerta', `icone mini ${ok ? 'ok' : 'alerta'}`), h('span', {}, texto));
+  box.append(h('ul', {class: 'checklist'},
+    item(c.com_preco === c.ativos, `${c.com_preco} de ${c.ativos} moedas com o preço da hora`),
+    item(!c.horas_faltando, c.horas_faltando ? `${c.horas_faltando} horas faltando no histórico (${c.com_buraco})` : 'nenhuma hora faltando no histórico'),
+    item(true, c.revisoes ? `${c.revisoes} barras ou cobranças corrigidas pela Binance (${c.revisados}); vale a versão nova` : 'nenhuma correção da Binance nas últimas 24 h'),
+    item(!c.sem_funding, c.sem_funding ? `sem funding nas últimas 72 h: ${c.sem_funding}` : 'funding em dia em todas'),
+    c.fora ? item(false, `a Binance não tem mais: ${c.fora}`) : null),
+    h('p', {class: 'met-nota'}, `Coleta de ${fmt.diaHora(c.quando)}: ${c.do_cache} moedas do cache (só as horas novas) e ${c.inteiros} baixadas inteiras · ${c.pedidos} pedidos · ${fmt.num(c.segundos, 1)} s · peso ${c.peso} de 2400 por minuto.`));
+  return box;
 }
 
 function pisca(el, cls) {
@@ -1095,16 +1343,22 @@ function secaoEntradaSaida(d) {
   const p = precoAtual(d);
   const com = d.estrategias.filter((e) => e.lado);
   if (!com.length) s.append(h('p', {class: 'texto'}, 'Nenhuma estratégia tem posição nesta moeda agora.'));
+  const textoMov = (mov) => mov == null ? '—' : h('span', {class: mov >= 0 ? 'sobe' : 'desce'}, `${mov >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(mov), 2, false)} ${mov >= 0 ? 'a favor' : 'contra'}`);
   for (const e of com) {
     const entrada = e.preco_entrada ?? e.preco_ref;
     const mov = entrada && p ? (p / entrada - 1) * e.lado : null;
     const replay = e.desde_modo === 'replay';
+    const papel = replay && e.desde_papel && e.preco_papel ? e.preco_papel : null;  // a entrada do modelo foi antes do papel
+    const movPapel = papel && p ? (p / papel - 1) * e.lado : null;
+    const inicio = papel ? e.desde_papel : e.desde;
     s.append(h('div', {class: 'det-cartao'},
       h('div', {class: 'det-cartao-cabeca'}, h('strong', {}, e.nome), pilulaLado(e.lado)),
       fatos([
+        papel ? ['Recomendada a você', fmt.preco(papel), `abertura das ${fmt.hora(e.desde_papel)} de ${fmt.dia(e.desde_papel)} · 1ª decisão em papel`] : null,
+        papel ? ['Desde a recomendação', textoMov(movPapel), `preço agora ${fmt.preco(p)}`] : null,
         ['Entrada do modelo', fmt.preco(entrada), e.desde ? `abertura das ${fmt.hora(e.desde)} de ${fmt.dia(e.desde)}${replay ? ' · antes do papel começar (reconstrução)' : ''}` : null],
-        e.desde && e.desde !== e.decisao && e.preco_ref ? ['Referência desta decisão', fmt.preco(e.preco_ref), `abertura das ${fmt.hora(e.decisao)}: o período é medido daqui`] : null,
-        ['Desde a entrada', mov == null ? '—' : h('span', {class: mov >= 0 ? 'sobe' : 'desce'}, `${mov >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(mov), 2, false)} ${mov >= 0 ? 'a favor' : 'contra'}`), `preço agora ${fmt.preco(p)}`],
+        inicio && inicio !== e.decisao && e.preco_ref ? ['Referência desta decisão', fmt.preco(e.preco_ref), `abertura das ${fmt.hora(e.decisao)}: o período é medido daqui`] : null,
+        [papel ? 'Desde a entrada do modelo' : 'Desde a entrada', textoMov(mov), papel ? 'inclui o período reconstruído' : `preço agora ${fmt.preco(p)}`],
         ['Saída', 'sem alvo nem stop', h('span', {}, `revista às ${fmt.hora(e.proxima)} (`, h('span', {'data-ate': e.proxima}), `); sai se passar do ${d.k_saida}º lugar`)],
       ])));
   }

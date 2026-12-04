@@ -39,6 +39,8 @@ class Reason:
     since: datetime | None  # primeira decisão seguida com a posição deste lado
     since_price: float | None  # abertura da hora em que entrou
     since_mode: str | None  # paper | replay (antes do papel começar, é a reconstrução)
+    paper_since: datetime | None = None  # 1ª decisão em papel da sequência: o sinal chegou
+    paper_price: float | None = None  # abertura daquela hora
 
 
 def side_rank(holdings: list[Holding], symbol: str) -> tuple[int | None, int, int]:
@@ -64,6 +66,18 @@ def held_since(rows: list[HistoryRow], side: int) -> tuple[datetime, float | Non
     return first
 
 
+def paper_since(rows: list[HistoryRow], side: int) -> tuple[datetime, float | None] | None:
+    """A primeira decisão em papel da sequência atual: quando o sinal chegou até você
+    (se o modelo já tinha a posição na reconstrução, é depois da entrada dele)."""
+    found = None
+    for ts, mode, weight, price in rows:
+        if side == 0 or weight is None or weight == 0 or (weight > 0) != (side > 0):
+            break
+        if mode == "paper":
+            found = (ts, price)
+    return found
+
+
 def explain(
     symbol: str,
     runs: list[Run],
@@ -78,7 +92,9 @@ def explain(
         weight = mine.weight if mine else 0.0
         side = (weight > 0) - (weight < 0)
         rank, rank_side, n = side_rank(run.holdings, symbol)
-        since = held_since(history(run.strategy, run.ts), side) if side else None
+        rows = history(run.strategy, run.ts) if side else []
+        since = held_since(rows, side) if side else None
+        paper = paper_since(rows, side) if side else None
         out.append(
             Reason(
                 strategy=run.strategy,
@@ -97,6 +113,8 @@ def explain(
                 since=since[0] if since else None,
                 since_price=since[1] if since else None,
                 since_mode=since[2] if since else None,
+                paper_since=paper[0] if paper else None,
+                paper_price=paper[1] if paper else None,
             )
         )
     return out

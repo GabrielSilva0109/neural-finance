@@ -12,6 +12,7 @@ acompanhamento.
 from __future__ import annotations
 
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -60,7 +61,27 @@ CREATE TABLE IF NOT EXISTS outcomes (
     positions INTEGER,
     PRIMARY KEY (strategy, ts)
 );
+CREATE TABLE IF NOT EXISTS fetches (
+    ts TIMESTAMP NOT NULL,          -- hora corrente do painel (UTC)
+    created_at TIMESTAMP NOT NULL,  -- quando rodou (UTC)
+    symbols INTEGER,                -- ativos no painel
+    from_cache INTEGER,             -- só as horas novas vieram da API
+    full_downloads INTEGER,         -- histórico inteiro: novo, sem cache ou conferência semanal
+    requests INTEGER,
+    weight INTEGER,                 -- peso da API usado no último minuto
+    seconds DOUBLE,
+    with_open INTEGER,              -- com a abertura da hora corrente
+    gap_hours INTEGER,              -- horas faltando no meio do histórico
+    gap_symbols VARCHAR,
+    revised INTEGER,                -- barras e cobranças que a Binance mudou depois de guardadas
+    revised_symbols VARCHAR,
+    no_funding VARCHAR,             -- com preço, mas sem cobrança de funding nas últimas 72 h
+    missing VARCHAR,                -- a Binance não tem mais
+    git VARCHAR,
+    PRIMARY KEY (ts, created_at)
+);
 """
+TABLES = ("decisions", "positions", "outcomes", "fetches")
 
 
 @dataclass(frozen=True)
@@ -82,6 +103,28 @@ class Holding:
     base_weight: float
     weight: float
     ref_price: float
+
+
+@dataclass(frozen=True)
+class Fetch:
+    """Uma coleta do painel: quanto custou e se os dados chegaram inteiros."""
+
+    ts: datetime
+    created_at: datetime
+    symbols: int
+    from_cache: int
+    full_downloads: int
+    requests: int
+    weight: int
+    seconds: float
+    with_open: int
+    gap_hours: int
+    gap_symbols: str
+    revised: int
+    revised_symbols: str
+    no_funding: str
+    missing: str
+    git: str
 
 
 T = TypeVar("T")
@@ -118,8 +161,11 @@ class Journal:
         if path.exists():
             attach = f"ATTACH '{path.as_posix()}' AS src (READ_ONLY)"
             _when_free(lambda: journal.con.execute(attach), wait_s)
-            for table in ("decisions", "positions", "outcomes"):
-                journal.con.execute(f"INSERT INTO {table} SELECT * FROM src.{table}")
+            listed = "SELECT table_name FROM duckdb_tables() WHERE database_name = 'src'"
+            present = {r[0] for r in journal.con.execute(listed).fetchall()}
+            for table in TABLES:
+                if table in present:  # diário antigo pode não ter as tabelas novas
+                    journal.con.execute(f"INSERT INTO {table} SELECT * FROM src.{table}")
             journal.con.execute("DETACH src")
         return journal
 
@@ -197,17 +243,40 @@ class Journal:
         ).fetchall()
         return {r[0] for r in rows}
 
+    def _frame(self, query: str, params: list | None = None) -> pl.DataFrame:
+        """Resultado como DataFrame, pelo Arrow. No DuckDB 2 o resultado do execute não tem
+        mais .pl(), e con.sql() recusa a conexão se um fetchone() deixou resultado pela
+        metade; o execute fecha o anterior."""
+        with warnings.catch_warnings():  # a cópia a mais avisada é pequena aqui
+            warnings.filterwarnings("ignore", message="Arrow output on a DB-API result")
+            table = self.con.execute(query, params or []).to_arrow_table()
+        return pl.DataFrame(pl.from_arrow(table))
+
     def outcomes(self, mode: str = "paper") -> pl.DataFrame:
-        return self.con.execute(
+        return self._frame(
             """SELECT o.*, d.exposure, d.created_at FROM outcomes o
                JOIN decisions d USING (strategy, ts)
                WHERE d.mode = ? ORDER BY o.strategy, o.ts""",
             [mode],
-        ).pl()
+        )
 
-    def decisions(self, mode: str = "paper") -> pl.DataFrame:
-        q = "SELECT * FROM decisions WHERE mode = ? ORDER BY strategy, ts"
-        return self.con.execute(q, [mode]).pl()
+    def decisions(self, mode: str | None = "paper") -> pl.DataFrame:
+        if mode is None:
+            return self._frame("SELECT * FROM decisions ORDER BY strategy, ts")
+        return self._frame("SELECT * FROM decisions WHERE mode = ? ORDER BY strategy, ts", [mode])
+
+    def all_positions(self) -> pl.DataFrame:
+        """Peso e preço de referência de cada ativo em cada decisão (para o acerto)."""
+        return self._frame(
+            "SELECT strategy, ts, symbol, weight, ref_price FROM positions "
+            "ORDER BY strategy, symbol, ts"
+        )
+
+    def last_fetch(self) -> Fetch | None:
+        row = self.con.execute(
+            "SELECT * FROM fetches ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        return Fetch(*row) if row else None
 
     # escrita
 
@@ -255,6 +324,14 @@ class Journal:
             "INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [strategy, ts, end_ts, gross, funding, cost, gross - funding - cost, unscaled,
              positions],
+        )  # fmt: skip
+
+    def write_fetch(self, f: Fetch) -> None:
+        self.con.execute(
+            f"INSERT OR REPLACE INTO fetches VALUES ({', '.join('?' * 16)})",
+            [f.ts, f.created_at, f.symbols, f.from_cache, f.full_downloads, f.requests, f.weight,
+             f.seconds, f.with_open, f.gap_hours, f.gap_symbols, f.revised, f.revised_symbols,
+             f.no_funding, f.missing, f.git],
         )  # fmt: skip
 
     def delete_from(self, strategy: str, ts: datetime) -> None:

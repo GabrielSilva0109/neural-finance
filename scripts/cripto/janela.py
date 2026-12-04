@@ -1038,7 +1038,7 @@ def window_alive(processes: str, profile: Path, port: int) -> bool:
     """
     mine = f"--user-data-dir={profile}".lower()
     for line in processes.splitlines():
-        _, _, cmd = line.strip().partition("	")
+        _, _, cmd = line.strip().partition("\t")
         app = APP_URL.search(cmd)
         if mine in cmd.lower() and "--type=" not in cmd and app and int(app.group(1)) == port:
             return True

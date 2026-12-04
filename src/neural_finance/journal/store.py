@@ -7,6 +7,10 @@ também é informação). Quando o período termina, o resultado vai para `outco
 mode: 'paper' é sinal ao vivo sem dinheiro; 'replay' é reconstrução com dados passados,
 usada só para aquecer o estado (faixa de tolerância e volatilidade) e nunca entra no
 acompanhamento.
+
+A memória do aprendizado também mora aqui: `asset_results` (o resultado de cada posição
+depois que o período fecha), `cycle_reports` (o que o relatório de fim de ciclo previu) e
+`lessons` (padrões que se repetiram, só valem depois de aprovados por você).
 """
 
 from __future__ import annotations
@@ -80,8 +84,52 @@ CREATE TABLE IF NOT EXISTS fetches (
     git VARCHAR,
     PRIMARY KEY (ts, created_at)
 );
+CREATE TABLE IF NOT EXISTS asset_results (
+    strategy VARCHAR NOT NULL,
+    ts TIMESTAMP NOT NULL,          -- a decisão a que a posição pertence
+    symbol VARCHAR NOT NULL,
+    side INTEGER NOT NULL,          -- 1 comprado, -1 vendido
+    weight DOUBLE,                  -- peso efetivo, fração do capital da estratégia
+    ref_price DOUBLE,
+    exit_price DOUBLE,
+    ret DOUBLE,                     -- retorno do ativo no período (sem sinal de lado)
+    funding DOUBLE,                 -- funding do ativo no período (quem compra paga se > 0)
+    gross DOUBLE,                   -- contribuição: weight × ret
+    funding_cost DOUBLE,            -- weight × funding
+    PRIMARY KEY (strategy, ts, symbol)
+);
+CREATE TABLE IF NOT EXISTS cycle_reports (
+    strategy VARCHAR NOT NULL,
+    ts TIMESTAMP NOT NULL,          -- a decisão a que o relatório se refere
+    generated_at TIMESTAMP NOT NULL,
+    minutes_left INTEGER,           -- quanto faltava para o período fechar
+    gross DOUBLE,
+    funding DOUBLE,
+    cost DOUBLE,
+    net DOUBLE,                     -- parcial: o preço de saída era o de agora
+    positions INTEGER,
+    PRIMARY KEY (strategy, ts)
+);
+CREATE TABLE IF NOT EXISTS lessons (
+    id VARCHAR PRIMARY KEY,         -- dimensão:chave:direção
+    rule VARCHAR NOT NULL,
+    dimension VARCHAR NOT NULL,
+    key VARCHAR NOT NULL,
+    direction INTEGER NOT NULL,     -- 1 ganha, -1 perde
+    n INTEGER,
+    mean DOUBLE,
+    t_stat DOUBLE,
+    p_adj DOUBLE,                   -- p-valor com correção para muitas comparações
+    weeks INTEGER,
+    status VARCHAR NOT NULL,        -- candidata | ativa | recusada | vencida
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    valid_until TIMESTAMP NOT NULL
+);
 """
-TABLES = ("decisions", "positions", "outcomes", "fetches")
+TABLES = (
+    "decisions", "positions", "outcomes", "fetches", "asset_results", "cycle_reports", "lessons",
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -126,6 +174,11 @@ class Fetch:
     missing: str
     git: str
 
+
+LESSON_COLUMNS = (
+    "id", "rule", "dimension", "key", "direction", "n", "mean", "t_stat", "p_adj", "weeks",
+    "status", "created_at", "updated_at", "valid_until",
+)  # fmt: skip
 
 T = TypeVar("T")
 
@@ -336,8 +389,77 @@ class Journal:
 
     def delete_from(self, strategy: str, ts: datetime) -> None:
         """Apaga as decisões de `strategy` a partir de `ts` (para refazer)."""
-        for table in ("outcomes", "positions", "decisions"):
+        for table in ("outcomes", "asset_results", "cycle_reports", "positions", "decisions"):
             self.con.execute(f"DELETE FROM {table} WHERE strategy = ? AND ts >= ?", [strategy, ts])
+
+    # memória do aprendizado
+
+    def unrecorded_periods(self) -> pl.DataFrame:
+        """Períodos 'paper' já fechados cujo resultado por ativo ainda não foi gravado."""
+        return self._frame(
+            """SELECT d.strategy, d.ts, d.horizon_h, o.gross, o.funding FROM decisions d
+               JOIN outcomes o USING (strategy, ts)
+               WHERE d.mode = 'paper' AND o.gross IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM asset_results a WHERE a.strategy = d.strategy AND a.ts = d.ts)
+               AND EXISTS (SELECT 1 FROM positions p WHERE p.strategy = d.strategy
+                           AND p.ts = d.ts AND p.weight != 0)
+               ORDER BY d.ts, d.strategy"""
+        )
+
+    def write_asset_results(self, rows: list[tuple]) -> None:
+        """(strategy, ts, symbol, side, weight, ref_price, exit_price, ret, funding, gross,
+        funding_cost) por linha."""
+        if rows:
+            self.con.executemany(
+                "INSERT OR REPLACE INTO asset_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+
+    def asset_results(self) -> pl.DataFrame:
+        return self._frame(
+            """SELECT a.*, d.exposure, d.horizon_h FROM asset_results a
+               JOIN decisions d USING (strategy, ts) WHERE d.mode = 'paper'
+               ORDER BY a.ts, a.strategy, a.symbol"""
+        )
+
+    def write_cycle_report(
+        self, strategy: str, ts: datetime, generated_at: datetime, minutes_left: int,
+        gross: float | None, funding: float | None, cost: float, net: float | None,
+        positions: int,
+    ) -> None:  # fmt: skip
+        self.con.execute(
+            "INSERT OR REPLACE INTO cycle_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [strategy, ts, generated_at, minutes_left, gross, funding, cost, net, positions],
+        )
+
+    def reconciled_reports(self, strategy: str, limit: int = 1) -> pl.DataFrame:
+        """Relatórios de fim de ciclo cujo período já fechou: o previsto e o oficial."""
+        return self._frame(
+            """SELECT r.ts, r.minutes_left, r.net AS predicted, o.net AS final
+               FROM cycle_reports r JOIN outcomes o USING (strategy, ts)
+               WHERE r.strategy = ? AND r.net IS NOT NULL AND o.net IS NOT NULL
+               ORDER BY r.ts DESC LIMIT ?""",
+            [strategy, limit],
+        )
+
+    def lessons(self, status: str | None = None) -> pl.DataFrame:
+        where, params = ("WHERE status = ?", [status]) if status else ("", [])
+        return self._frame(f"SELECT * FROM lessons {where} ORDER BY created_at, id", params)
+
+    def upsert_lesson(self, row: dict) -> None:
+        self.con.execute(
+            "INSERT OR REPLACE INTO lessons VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [row[c] for c in LESSON_COLUMNS],
+        )
+
+    def set_lesson_status(self, lesson_id: str, status: str, now: datetime) -> bool:
+        found = self.con.execute("SELECT 1 FROM lessons WHERE id = ?", [lesson_id]).fetchone()
+        if found:
+            self.con.execute(
+                "UPDATE lessons SET status = ?, updated_at = ? WHERE id = ?",
+                [status, now, lesson_id],
+            )
+        return found is not None
 
     def transaction(self) -> _Transaction:
         return _Transaction(self.con)

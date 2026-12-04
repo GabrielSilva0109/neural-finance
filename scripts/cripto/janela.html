@@ -459,6 +459,72 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .entra { animation: entra 460ms var(--curva-saida) backwards; animation-delay: calc(min(var(--i, 0), 12) * 45ms); }
 @keyframes entra { from { opacity: 0; transform: translateY(8px); } }
 
+/* ---------- abas e relatório ---------- */
+.vista { display: grid; gap: 16px; }
+.abas { display: inline-flex; padding: 4px; border-radius: 999px; background: var(--seg-trilho); border: 1px solid var(--borda); width: fit-content; }
+.aba { all: unset; padding: 7px 18px; border-radius: 999px; cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--texto-3); transition: color var(--dur-rapida), background var(--dur-rapida); }
+.aba[aria-selected="true"] { background: var(--seg-pilula); color: var(--texto); box-shadow: 0 0 0 1px var(--borda); }
+.aba:focus-visible { box-shadow: var(--anel); }
+@media (hover: hover) { .aba:hover { color: var(--texto); } }
+.barra-aba { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.rel-quando { font-size: 12.5px; color: var(--texto-3); display: flex; align-items: center; gap: 10px; }
+.botao.mini { height: 32px; padding: 0 12px; font-size: 13px; }
+.botao:disabled { opacity: .55; cursor: default; }
+
+.rel-heroi { padding: 22px 24px; display: grid; gap: 14px; }
+.rel-heroi-topo { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 24px; flex-wrap: wrap; }
+.rel-rotulo { font-size: 12.5px; color: var(--texto-3); display: block; margin-bottom: 4px; }
+.rel-grande { font-size: 40px; font-weight: 700; letter-spacing: -.03em; line-height: 1.05; }
+.rel-grande small { font-size: 16px; font-weight: 600; color: var(--texto-2); letter-spacing: 0; margin-left: 6px; }
+.rel-sub { font-size: 13px; color: var(--texto-2); margin-top: 4px; }
+.rel-frase { margin: 0; font-size: 15px; max-width: 72ch; }
+.rel-prazo { display: grid; gap: 6px; min-width: min(100%, 240px); }
+.rel-prazo .kpi-sub { display: flex; justify-content: space-between; gap: 12px; }
+
+.rel-cartoes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.rel-cartao { padding: 18px 20px; display: grid; gap: 14px; align-content: start; min-width: 0; }
+.rel-cartao-topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rel-cartao-topo strong { font-size: 15px; }
+.rel-valor { font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+.rel-valor small { font-size: 14px; font-weight: 600; color: var(--texto-2); letter-spacing: 0; margin-left: 6px; }
+.rel-linhas { display: grid; gap: 4px; font-size: 13px; color: var(--texto-2); }
+.rel-duas { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.rel-duas h4 { margin: 0 0 6px; font-size: 12px; font-weight: 650; color: var(--texto-3); text-transform: uppercase; letter-spacing: .05em; }
+.rel-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rel-moeda { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.rel-moeda .avatar { width: 24px; height: 24px; font-size: 9px; }
+.rel-moeda b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-moeda .num { margin-left: auto; font-weight: 650; white-space: nowrap; }
+.pilula.mini { height: 20px; padding: 0 7px; font-size: 11px; gap: 4px; }
+.rel-pe { padding-top: 12px; border-top: 1px solid var(--borda); font-size: 12.5px; color: var(--texto-2); display: grid; gap: 2px; }
+.rel-moedas { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.rel-bloco { padding: 16px 20px 18px; display: grid; gap: 12px; align-content: start; }
+.rel-bloco h2 { font-size: 15px; }
+.rel-bloco .rel-lista { gap: 10px; }
+.rel-bloco .rel-moeda { font-size: 14px; align-items: flex-start; }
+.rel-bloco .rel-moeda .avatar { width: 30px; height: 30px; font-size: 10px; margin-top: 1px; }
+.rel-partes { display: block; font-size: 11.5px; color: var(--texto-3); font-weight: 400; }
+.rel-nada { margin: 0; color: var(--texto-3); font-size: 13px; }
+.rel-hist { display: grid; gap: 14px; }
+.rel-hist-linha { display: grid; gap: 4px; }
+.rel-hist-topo { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.rel-hist-topo span:first-child { font-weight: 600; }
+.rel-hist svg { display: block; max-width: 100%; height: 48px; }
+.rel-hist .b { fill: var(--compra); }
+.rel-hist .b.neg { fill: var(--venda); }
+.rel-hist .zero { stroke: var(--borda-forte); stroke-width: 1; shape-rendering: crispEdges; }
+.rel-memoria { padding-bottom: 18px; }
+.rel-memoria-corpo { padding: 0 20px; display: grid; gap: 12px; }
+.rel-licao { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: var(--superficie-2); border: 1px solid var(--borda); }
+.rel-licao p { margin: 0; font-size: 14px; }
+.rel-licao small { color: var(--texto-3); font-size: 12px; }
+.pilula.candidata { background: var(--ajuste-fundo); color: var(--ajuste-texto); }
+.pilula.ativa { background: var(--compra-fundo); color: var(--compra-texto); }
+@media (max-width: 560px) {
+  .rel-duas { grid-template-columns: 1fr; }
+  .rel-grande { font-size: 32px; }
+}
+
 @media (max-width: 560px) {
   .topo { flex-wrap: wrap; }
   .topo-sub { display: none; }
@@ -488,6 +554,12 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 </header>
 
 <main>
+  <div class="abas" role="tablist" aria-label="Telas">
+    <button class="aba" id="aba-carteira" type="button" role="tab" data-aba="carteira" aria-selected="true">Carteira</button>
+    <button class="aba" id="aba-relatorio" type="button" role="tab" data-aba="relatorio" aria-selected="false">Relatório</button>
+  </div>
+
+  <div class="vista" id="vista-carteira">
   <section class="resumo" aria-label="Resumo">
     <div class="kpi">
       <span class="kpi-rotulo" data-icone="relogio">Decisão em vigor</span>
@@ -574,6 +646,43 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
       <li><b>Reduzir e Fechar</b>: marque Reduce-Only no app, para não abrir posição do outro lado.</li>
     </ol>
   </details>
+  </div>
+
+  <div class="vista" id="vista-relatorio" role="tabpanel" aria-labelledby="aba-relatorio" hidden>
+    <div class="barra-aba">
+      <div class="rel-quando" id="rel-quando">Carregando…</div>
+      <button class="botao secundario mini" id="rel-atualizar" type="button">Atualizar agora</button>
+    </div>
+    <div class="avisos" id="rel-erro" role="alert"></div>
+    <div id="rel-esqueleto">
+      <div class="esqueleto" style="height:150px;margin-bottom:12px"></div>
+      <div class="esqueleto" style="height:230px"></div>
+    </div>
+    <div class="vista" id="rel-conteudo" hidden>
+      <div class="avisos" id="rel-avisos"></div>
+      <section class="card rel-heroi" id="rel-heroi" aria-label="Resultado do ciclo"></section>
+      <section class="rel-cartoes" id="rel-cartoes" aria-label="Por estratégia"></section>
+      <section class="rel-moedas" id="rel-moedas" aria-label="Moedas que mais mexeram"></section>
+      <section class="card rel-memoria" aria-labelledby="rel-hist-titulo">
+        <div class="card-cabeca"><h2 id="rel-hist-titulo">Ciclos já fechados</h2><p class="card-sub">Resultado de cada ciclo, o mais recente à direita</p></div>
+        <div class="rel-memoria-corpo rel-hist" id="rel-hist"></div>
+      </section>
+      <section class="card rel-memoria" aria-labelledby="rel-mem-titulo">
+        <div class="card-cabeca"><h2 id="rel-mem-titulo">O que a memória aprendeu</h2><p class="card-sub" id="rel-mem-sub"></p></div>
+        <div class="rel-memoria-corpo" id="rel-mem"></div>
+      </section>
+      <details class="card como-ler">
+        <summary><span class="icone seta-abre" data-icone="seta"></span>Como ler este relatório</summary>
+        <ol>
+          <li>O relatório mede a decisão em vigor com o <b>preço de agora</b>, por isso o número é <b>parcial</b>: ele só fica definitivo no próximo rebalanceamento (22h, 06h e 14h). A tarefa agendada guarda o resultado final na memória.</li>
+          <li><b>Dentro do esperado</b> compara o ciclo com o que o backtest previa: média e desvio por ciclo. Um ciclo ruim isolado é normal; o que preocupa é ficar <b>abaixo da faixa</b> por muito tempo.</li>
+          <li><b>Acertou 3 de 10</b> conta as posições que deram lucro depois do funding. Em dinheiro, a carteira soma as estratégias: se uma compra o que a outra vende, os ganhos e perdas dessa moeda se cancelam.</li>
+          <li>Os valores em USDT usam o capital da aba Carteira (patrimônio do demo, ou o do config).</li>
+          <li>Uma lição da memória só aparece depois de muitos ciclos. Nada muda sozinho: você aprova com <code>cripto licoes</code> e, mesmo aprovada, ela é só um alerta.</li>
+        </ol>
+      </details>
+    </div>
+  </div>
 </main>
 
 <div class="veu" id="veu" hidden></div>
@@ -1733,6 +1842,185 @@ function segmentado(opcoes, atual, aoMudar) {
   return box;
 }
 
+// ---------- relatório ----------
+const REL_MS = 60000;
+const rel = {dados: null, timer: null, relogio: null, carregando: false, okEm: 0, erro: null, desvio: 0, primeira: true};
+const corDe = (x) => x > 0 ? 'sobe' : x < 0 ? 'desce' : '';
+const ladoPilula = (lado) => h('span', {class: `pilula mini ${lado > 0 ? 'comprar' : 'vender'}`}, lado > 0 ? '▲ compra' : '▼ venda');
+const VEREDITO = {
+  abaixo: ['vender', 'Abaixo do esperado'], dentro: ['', '✓ Dentro do esperado'], acima: ['comprar', 'Acima do esperado'],
+};
+
+function mostraAba(nome) {
+  const r = nome === 'relatorio';
+  $('vista-carteira').hidden = r; $('vista-relatorio').hidden = !r;
+  for (const b of document.querySelectorAll('.aba')) b.setAttribute('aria-selected', String(b.dataset.aba === nome));
+  localStorage.setItem('aba', nome);
+  clearInterval(rel.timer); clearInterval(rel.relogio);
+  if (!r) return;
+  carregaRelatorio();
+  rel.timer = setInterval(() => carregaRelatorio(), REL_MS);
+  rel.relogio = setInterval(relTick, 1000);
+}
+
+async function carregaRelatorio(forcar = false) {
+  if (rel.carregando) return;
+  rel.carregando = true; $('rel-atualizar').disabled = true;
+  try {
+    const d = await api('relatorio', forcar ? {f: '1'} : {});
+    if (d.erro) rel.erro = d.erro;
+    else {
+      rel.erro = null; rel.dados = d; rel.okEm = Date.now(); rel.desvio = d.agora - Date.now();
+      renderRelatorio(d);
+    }
+  } catch (e) {
+    rel.erro = `a janela perdeu o contato com o servidor local (${e.message})`;
+  }
+  rel.carregando = false; $('rel-atualizar').disabled = false;
+  if (!rel.dados && rel.erro) $('rel-esqueleto').hidden = true;
+  renderRelErro(); relTick();
+}
+
+function renderRelErro() {
+  $('rel-erro').replaceChildren(...(rel.erro ? [h('div', {class: 'aviso erro'}, icone('alerta'),
+    h('div', {}, h('strong', {}, 'Não consegui montar o relatório'), h('p', {}, rel.dados ? `${rel.erro}. Mostro a última leitura.` : `${rel.erro}.`)))] : []));
+}
+
+function relTick() {  // relógio do prazo e "atualizado há"
+  const d = rel.dados;
+  if (!d) { $('rel-quando').textContent = rel.carregando ? 'Carregando…' : ''; return; }
+  const seg = Math.max(0, Math.round((Date.now() - rel.okEm) / 1000));
+  $('rel-quando').textContent = `Atualizado às ${fmt.hora(rel.okEm)} · há ${seg < 60 ? `${seg} s` : `${Math.floor(seg / 60)} min`} · atualiza sozinho a cada minuto`;
+  const alvo = $('rel-fecha'); if (!alvo) return;
+  const agoraR = Date.now() + rel.desvio, falta = d.proximo - agoraR;
+  alvo.textContent = falta > 0 ? `fecha em ${fmt.duracao(falta)}` : 'fechando agora';
+  const p = Math.min(1, Math.max(0, (agoraR - d.inicio_periodo) / (d.proximo - d.inicio_periodo)));
+  $('rel-prazo-barra').style.width = `${p * 100}%`;
+}
+
+function renderRelatorio(d) {
+  $('rel-esqueleto').hidden = true; $('rel-conteudo').hidden = false;
+  $('rel-avisos').replaceChildren(...d.avisos.map((a) => h('div', {class: 'aviso'}, icone('info'), h('div', {}, h('p', {}, a.charAt(0).toUpperCase() + a.slice(1) + '.')))));
+  relHeroi(d); relCartoes(d); relMoedas(d); relHistorico(d); relMemoria(d);
+  rel.primeira = false;
+}
+
+function relHeroi(d) {
+  const box = $('rel-heroi');
+  if (!d.estrategias.length) {
+    const motivo = d.sem_periodo.length ? `Sem período em aberto para ${d.sem_periodo.join(', ')}: a decisão da hora ainda não saiu.` : 'Nenhuma estratégia começou ainda.';
+    box.replaceChildren(h('div', {class: 'vazio'}, h('span', {class: 'vazio-icone'}, icone('relogio')), h('h3', {}, 'Nada para medir agora'), h('p', {}, motivo),
+      d.aguardando.length ? h('div', {class: 'chips'}, ...d.aguardando.map((a) => h('span', {class: 'chip apagado'}, `${a.nome} começa ${fmt.diaHora(a.comeca)}`))) : null));
+    return;
+  }
+  const t = d.total;
+  box.replaceChildren(
+    h('div', {class: 'rel-heroi-topo'},
+      h('div', {},
+        h('span', {class: 'rel-rotulo'}, 'Resultado do ciclo agora (parcial)'),
+        h('div', {class: `rel-grande num ${Math.abs(t.liquido) < 0.001 ? '' : corDe(t.usdt)}`}, fmt.sinalUsdt(t.usdt).replace(' USDT', ''), h('small', {}, 'USDT')),
+        h('div', {class: 'rel-sub num'}, `${fmt.pct(t.liquido, 2)} do capital de ${fmt.num(d.capital, 0)} USDT, as estratégias somadas`)),
+      h('div', {class: 'rel-prazo'},
+        h('span', {class: 'kpi-sub'}, h('span', {id: 'rel-fecha'}, ''), h('span', {}, `às ${fmt.hora(d.proximo)}`)),
+        h('div', {class: 'barra', 'aria-hidden': 'true'}, h('span', {id: 'rel-prazo-barra'})))),
+    h('p', {class: 'rel-frase'}, d.frase),
+    h('div', {class: 'chips'},
+      h('span', {class: 'chip'}, `Acertou ${t.acertos} de ${t.n} posições`),
+      h('span', {class: 'chip'}, h('span', {class: corDe(t.compras_usdt)}, `▲ Compras ${fmt.sinalUsdt(t.compras_usdt)}`)),
+      h('span', {class: 'chip'}, h('span', {class: corDe(t.vendas_usdt)}, `▼ Vendas ${fmt.sinalUsdt(t.vendas_usdt)}`))));
+}
+
+function moedaLinha(c, valor, extra) {
+  return h('li', {class: 'rel-moeda'}, h('span', {class: 'avatar', 'aria-hidden': 'true'}, iniciais(c.moeda)),
+    h('span', {style: 'min-width:0'}, h('b', {}, c.moeda), ' ', c.lado != null ? ladoPilula(c.lado) : null, extra),
+    h('span', {class: `num ${corDe(valor)}`}, fmt.pct(valor, 2)));
+}
+
+function relCartoes(d) {
+  const novo = rel.primeira;
+  $('rel-cartoes').replaceChildren(...d.estrategias.map((e, i) => {
+    const [cls, texto] = VEREDITO[e.veredito];
+    const a = e.acumulado;
+    const poucos = a.n < 30 ? ' Poucos ciclos: só serve para pegar desastre.' : '';
+    const lista = (itens) => itens.length ? h('ul', {class: 'rel-lista'}, ...itens.map((c) => moedaLinha(c, c.liquido))) : h('p', {class: 'rel-nada'}, 'Nenhuma');
+    const card = h('article', {class: `card rel-cartao${novo ? ' entra' : ''}`, style: `--i:${i}`},
+      h('div', {class: 'rel-cartao-topo'}, h('strong', {}, e.nome), h('span', {class: `pilula ${cls}`, title: `${fmt.num(e.z, 1)} desvios da média do backtest`}, texto)),
+      h('div', {},
+        h('div', {class: `rel-valor num ${corDe(e.liquido)}`}, fmt.pct(e.liquido, 2), h('small', {}, fmt.sinalUsdt(e.usdt))),
+        h('div', {class: 'rel-sub'}, `de ${fmt.num(e.capital, 0)} USDT · período das ${fmt.hora(e.decisao)} às ${fmt.hora(e.fecha)}`)),
+      h('div', {class: 'rel-linhas num'},
+        h('span', {}, `Acertou ${e.acertos} de ${e.n} posições · compras ${fmt.pct(e.compras, 2)} · vendas ${fmt.pct(e.vendas, 2)}`),
+        h('span', {}, `Bruto ${fmt.pct(e.bruto, 2)} · funding ${fmt.pct(e.funding, 2)} · custo ${fmt.pct(e.custo, 2)}`),
+        h('span', {}, `O backtest esperava ${fmt.pct(e.media, 2)} ± ${fmt.pct(e.dp, 2, false)} por ciclo`)),
+      h('div', {class: 'rel-duas'},
+        h('div', {}, h('h4', {}, 'Deu certo'), lista(e.melhores)),
+        h('div', {}, h('h4', {}, 'Deu errado'), lista(e.piores))),
+      h('div', {class: 'rel-pe num'},
+        h('span', {}, `Acumulado em papel: ${fmt.pct(a.total, 2)} em ${a.n} ${a.n === 1 ? 'ciclo' : 'ciclos'}, contando este`),
+        h('span', {}, `Faixa do backtest: ${fmt.pct(a.min, 2)} a ${fmt.pct(a.max, 2)} · ${a.situacao}.${poucos}`),
+        ...e.avisos.map((w) => h('span', {class: 'desce'}, `! ${w}`))));
+    if (novo) card.addEventListener('animationend', () => card.classList.remove('entra'), {once: true});
+    return card;
+  }));
+}
+
+function relMoedas(d) {
+  const bloco = (titulo, sub, itens, vazio) => h('div', {class: 'card rel-bloco'},
+    h('div', {}, h('h2', {}, titulo), h('p', {class: 'card-sub'}, sub)),
+    itens.length ? h('ul', {class: 'rel-lista'}, ...itens.map((c) => {
+      const partes = c.partes.length > 1 ? h('span', {class: 'rel-partes'}, c.partes.map((p) => `${p.nome}: ${p.lado > 0 ? 'compra' : 'venda'} ${fmt.sinalUsdt(p.usdt)}`).join(' · ')) : null;
+      return h('li', {class: 'rel-moeda'}, h('span', {class: 'avatar', 'aria-hidden': 'true'}, iniciais(c.moeda)),
+        h('span', {style: 'min-width:0'}, h('b', {}, c.moeda), partes),
+        h('span', {class: `num ${corDe(c.usdt)}`}, fmt.sinalUsdt(c.usdt)));
+    })) : h('p', {class: 'rel-nada'}, vazio));
+  $('rel-moedas').replaceChildren(
+    bloco('Moedas que mais ajudaram', 'Na carteira inteira, em USDT', d.ajudaram, 'Nenhuma moeda no lucro.'),
+    bloco('Moedas que mais atrapalharam', 'Na carteira inteira, em USDT', d.atrapalharam, 'Nenhuma moeda no prejuízo.'));
+}
+
+function relHistorico(d) {
+  const nomes = Object.fromEntries(d.estrategias.map((e) => [e.chave, e.nome]));
+  const series = Object.entries(d.historico).filter(([, v]) => v.length);
+  const box = $('rel-hist');
+  if (!series.length) {
+    box.replaceChildren(h('p', {class: 'rel-nada'}, `Nenhum ciclo fechado ainda. O primeiro fecha às ${fmt.hora(d.proximo)}.`));
+    return;
+  }
+  const max = Math.max(...series.flatMap(([, v]) => v.map((x) => Math.abs(x.liquido))), 1e-6);
+  box.replaceChildren(...series.map(([chave, v]) => {
+    const total = v.reduce((s, x) => s + x.liquido, 0), L = 10, W = 7, meio = 24;
+    const svg = sv('svg', {viewBox: `0 0 ${v.length * L} 48`, width: Math.min(v.length * 16, 600), height: 48, role: 'img', 'aria-label': `Resultado dos últimos ${v.length} ciclos de ${nomes[chave] || chave}`});
+    svg.append(sv('line', {class: 'zero', x1: 0, x2: v.length * L, y1: meio, y2: meio}));
+    v.forEach((x, i) => {
+      const alt = Math.max(1.5, Math.abs(x.liquido) / max * (meio - 2));
+      const r = sv('rect', {class: `b${x.liquido < 0 ? ' neg' : ''}`, x: i * L + (L - W) / 2, y: x.liquido >= 0 ? meio - alt : meio, width: W, height: alt, rx: 1.5});
+      r.append(sv('title', {}, `${fmt.diaHora(x.ts)}: ${fmt.pct(x.liquido, 2)}`));
+      svg.append(r);
+    });
+    return h('div', {class: 'rel-hist-linha'},
+      h('div', {class: 'rel-hist-topo'}, h('span', {}, nomes[chave] || chave), h('span', {class: `num ${corDe(total)}`}, `${v.length} ${v.length === 1 ? 'ciclo' : 'ciclos'} · ${fmt.pct(total, 2)}`)), svg);
+  }));
+}
+
+function relMemoria(d) {
+  const m = d.memoria;
+  $('rel-mem-sub').textContent = `${m.periodos} ${m.periodos === 1 ? 'período fechado guardado' : 'períodos fechados guardados'}`;
+  const itens = [h('div', {}, h('div', {class: 'barra', 'aria-hidden': 'true'}, h('span', {style: `width:${Math.min(100, m.periodos / m.minimo * 100)}%`})),
+    h('p', {class: 'nota', style: 'margin-top:6px'}, `Cada grupo precisa de ${m.minimo} ciclos, em 3 ou mais semanas, antes de a memória propor uma lição.`))];
+  if (!m.licoes.length) itens.push(h('p', {class: 'rel-nada'}, 'Nada aprendido ainda. Por enquanto a memória só guarda o resultado de cada moeda.'));
+  for (const l of m.licoes) {
+    itens.push(h('div', {class: 'rel-licao'},
+      h('span', {}, h('span', {class: `pilula mini ${l.estado}`}, l.estado === 'ativa' ? 'Ativa' : 'Candidata: espera a sua decisão')),
+      h('p', {}, l.regra[0].toUpperCase() + l.regra.slice(1)),
+      h('small', {}, `${l.n} ciclos em ${l.semanas} semanas · válida até ${fmt.dia(l.valida)}`)));
+  }
+  if (m.licoes.some((l) => l.estado === 'candidata')) itens.push(h('p', {class: 'nota'}, 'Para aprovar ou recusar: cripto licoes. Mesmo aprovada, ela não muda a decisão da carteira.'));
+  $('rel-mem').replaceChildren(...itens);
+}
+
+for (const b of document.querySelectorAll('.aba')) b.addEventListener('click', () => mostraAba(b.dataset.aba));
+$('rel-atualizar').addEventListener('click', () => carregaRelatorio(true));
+
 // ---------- tema, sempre na frente, ping ----------
 function aplicaTema(tema) {
   document.documentElement.dataset.theme = tema;
@@ -1774,6 +2062,7 @@ setInterval(() => {  // sinal de vida; e confere o 'sempre na frente' (só age s
 // fechou a janela: avisa o servidor para sair logo (num F5 a página volta e ele continua)
 addEventListener('pagehide', () => navigator.sendBeacon(`/api/sair?${new URLSearchParams({t: TOKEN})}`));
 if (PARAMS.get('iniciar') === '1') iniciar();
+if ((PARAMS.get('aba') || localStorage.getItem('aba')) === 'relatorio') mostraAba('relatorio');
 </script>
 </body>
 </html>

@@ -1,0 +1,575 @@
+"""Relatório de fim de ciclo e memória de lições da carteira de perpétuos.
+
+Meia hora antes de cada rebalanceamento, o relatório olha para a decisão que está de pé:
+o que ela comprou e vendeu, quanto cada posição deu até agora (preço de agora no lugar da
+abertura do próximo rebalanceamento, por isso é parcial), o que acertou, o que errou e se o
+resultado cabe no que o backtest previu. Quando o período fecha de verdade, o resultado de
+cada posição vai para a memória (`asset_results`) e o relatório seguinte mostra quanto o
+parcial errou.
+
+A partir dessa memória, `mine_lessons` procura padrões que se repetem (um lado que perde,
+um horário, uma moeda). Um padrão só vira **lição candidata** com amostra mínima, teste
+estatístico corrigido para muitas comparações e repetição em semanas diferentes. Lição
+candidata não muda nada: só vale depois de você aprovar, e mesmo aprovada ela não altera
+a decisão da carteira (os parâmetros são os da pesquisa; mudá-los exige nova rodada).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import polars as pl
+from scipy import stats
+
+from neural_finance.features.cross_section import forward_returns
+from neural_finance.journal.store import Holding, Journal
+from neural_finance.live.carteira import Reference, Run, SignalsConfig, official_runs
+from neural_finance.venues.binance.collect import PanelCache, live_panel
+from neural_finance.venues.binance.live import Getter, fetch_prices
+from neural_finance.venues.binance.panel import Panel
+
+BRT = timedelta(hours=-3)
+
+# Regras para uma lição candidata (docs/ARQUITETURA.md, "Memória de lições")
+MIN_CASES = 30  # períodos observados no grupo
+MIN_WEEKS = 3  # semanas diferentes, cada uma com pelo menos MIN_PER_WEEK casos
+MIN_PER_WEEK = 3
+WEEK_AGREEMENT = 2 / 3  # fração das semanas que tem o mesmo sinal da média
+ALPHA = 0.05  # depois da correção de Bonferroni
+VALID_DAYS = 30
+
+
+def brt(ts: datetime, fmt: str = "%d/%m %H:%M") -> str:
+    return (ts + BRT).strftime(fmt)
+
+
+def pct(x: float | None, digits: int = 2) -> str:
+    return "n/d" if x is None or not math.isfinite(x) else f"{x * 100:+.{digits}f}%"
+
+
+def _finite(x: float | None) -> float | None:
+    return None if x is None or not math.isfinite(x) else float(x)
+
+
+# ---------------------------------------------------------------- resultado por posição
+
+
+@dataclass(frozen=True)
+class AssetLine:
+    symbol: str
+    side: int  # 1 comprado, -1 vendido
+    weight: float  # fração do capital da estratégia, já com a escala de risco
+    ref_price: float
+    exit_price: float  # de agora (parcial) ou a abertura do rebalanceamento (fechado)
+    ret: float  # retorno do ativo, sem o sinal do lado
+    funding: float  # funding do ativo no período (quem compra paga se > 0)
+
+    @property
+    def gross(self) -> float:
+        return self.weight * self.ret
+
+    @property
+    def funding_cost(self) -> float:
+        return self.weight * self.funding
+
+    @property
+    def net(self) -> float:
+        """Contribuição líquida de funding (o custo de negociar é do período, não do ativo)."""
+        return self.gross - self.funding_cost
+
+
+def asset_line(h: Holding, exit_price: float, funding: float) -> AssetLine:
+    ok = math.isfinite(exit_price) and h.ref_price and h.ref_price > 0
+    ret = exit_price / h.ref_price - 1 if ok else math.nan
+    return AssetLine(h.symbol, 1 if h.weight > 0 else -1, h.weight, h.ref_price, exit_price,
+                     ret, 0.0 if not math.isfinite(funding) else funding)  # fmt: skip
+
+
+@dataclass
+class CycleReport:
+    strategy: str
+    ts: datetime
+    end_ts: datetime
+    horizon_h: int
+    exposure: float
+    cost: float  # custo de negociar a decisão, fração do capital da estratégia
+    minutes_left: int
+    lines: list[AssetLine]
+    entered: int = 0
+    exited: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def measured(self) -> list[AssetLine]:
+        return [x for x in self.lines if math.isfinite(x.ret)]
+
+    @property
+    def gross(self) -> float:
+        return float(sum(x.gross for x in self.measured))
+
+    @property
+    def funding(self) -> float:
+        return float(sum(x.funding_cost for x in self.measured))
+
+    @property
+    def net(self) -> float:
+        return self.gross - self.funding - self.cost
+
+    @property
+    def hits(self) -> int:
+        return sum(x.net > 0 for x in self.measured)
+
+    def side_net(self, side: int) -> float:
+        return float(sum(x.net for x in self.measured if x.side == side))
+
+
+def current_report(run: Run, now: datetime, panel: Panel, prices: dict[str, float]) -> CycleReport:
+    """O período em aberto da decisão `run`, medido com o preço de agora."""
+    d = run.decision
+    h = d.horizon_h
+    ts64 = np.datetime64(run.ts, "ms")
+    row = int(np.searchsorted(panel.hours, ts64))
+    in_panel = row < len(panel.hours) and panel.hours[row] == ts64
+    col = {s: j for j, s in enumerate(panel.symbols)}
+    # o funding cobrado até agora (a cobrança das 00, 08 e 16 UTC já saiu)
+    last = min(len(panel.hours) - 1, row + h - 1)
+    paid = panel.funding[row : last + 1].sum(axis=0) if in_panel else None
+
+    lines, warnings = [], []
+    for x in run.holdings:
+        if x.weight == 0:
+            continue
+        j = col.get(x.symbol)
+        px = prices.get(x.symbol)
+        if (px is None or not math.isfinite(px)) and j is not None:
+            closes = panel.close[:, j][np.isfinite(panel.close[:, j])]
+            px = float(closes[-1]) if len(closes) else math.nan
+        fund = float(paid[j]) if paid is not None and j is not None else math.nan
+        lines.append(asset_line(x, px if px is not None else math.nan, fund))
+    end = run.ts + timedelta(hours=h)
+    report = CycleReport(run.strategy, run.ts, end, h, d.exposure, d.cost,
+                         int((end - now).total_seconds() // 60), lines)  # fmt: skip
+    missing = [x.symbol for x in lines if not math.isfinite(x.ret)]
+    if missing:
+        warnings.append(f"sem preço para {', '.join(missing)}: fora do resultado")
+    if not in_panel:
+        warnings.append("a hora da decisão não está no painel: funding não medido")
+    before = {x.symbol for x in run.previous if x.weight != 0}
+    after = {x.symbol for x in run.holdings if x.weight != 0}
+    report.entered, report.exited = len(after - before), len(before - after)
+    report.warnings = warnings
+    return report
+
+
+def closed_lines(
+    panel: Panel, ts: datetime, horizon_h: int, holdings: list[Holding]
+) -> list[AssetLine] | None:
+    """Resultado final de cada posição de um período fechado, com as mesmas contas do
+    backtest (`forward_returns`). None: a hora da decisão ou um ativo não está no painel."""
+    ts64 = np.datetime64(ts, "ms")
+    row = int(np.searchsorted(panel.hours, ts64))
+    if row >= len(panel.hours) or panel.hours[row] != ts64:
+        return None
+    col = {s: j for j, s in enumerate(panel.symbols)}
+    held = [x for x in holdings if x.weight != 0]
+    if any(x.symbol not in col for x in held):
+        return None
+    ret, fund = forward_returns(panel, np.array([row]), horizon_h)
+    out = []
+    for x in held:
+        r, f = float(ret[0, col[x.symbol]]), float(fund[0, col[x.symbol]])
+        exit_price = x.ref_price * (1 + r) if math.isfinite(r) else math.nan
+        out.append(asset_line(x, exit_price, f))
+    return out
+
+
+def backfill(journal: Journal, panel: Panel) -> tuple[int, list[str]]:
+    """Grava o resultado por ativo dos períodos já fechados. Devolve (períodos, avisos)."""
+    done, warnings = 0, []
+    for r in journal.unrecorded_periods().iter_rows(named=True):
+        lines = closed_lines(
+            panel, r["ts"], r["horizon_h"], journal.holdings(r["strategy"], r["ts"])
+        )
+        if lines is None:
+            warnings.append(f"{r['strategy']} {brt(r['ts'])}: fora do painel, resultado por "
+                            "ativo não gravado")  # fmt: skip
+            continue
+        gross = sum(x.gross for x in lines if math.isfinite(x.ret))
+        if abs(gross - r["gross"]) > 1e-9:
+            warnings.append(f"{r['strategy']} {brt(r['ts'])}: soma por ativo {pct(gross, 4)} "
+                            f"difere do oficial {pct(r['gross'], 4)}")  # fmt: skip
+        journal.write_asset_results([
+            (r["strategy"], r["ts"], x.symbol, x.side, x.weight, x.ref_price, _finite(x.exit_price),
+             _finite(x.ret), x.funding, _finite(x.gross), _finite(x.funding_cost))
+            for x in lines
+        ])  # fmt: skip
+        done += 1
+    return done, warnings
+
+
+# ---------------------------------------------------------------- acompanhamento
+
+
+def band(total: float, n: int, ref: Reference) -> tuple[float, float, str]:
+    """(esperado, meia-largura, situação) do acumulado de `n` períodos contra o backtest."""
+    expected, half = n * ref.mean, 2 * ref.sd * math.sqrt(n)
+    if n == 0:
+        return expected, half, "sem dados"
+    if total < expected - half:
+        return expected, half, "ABAIXO da faixa"
+    if total > expected + half:
+        return expected, half, "acima da faixa"
+    return expected, half, "dentro da faixa"
+
+
+def verdict_key(net: float, ref: Reference) -> tuple[str, float]:
+    """('abaixo' | 'dentro' | 'acima', desvios): um período contra o backtest."""
+    z = (net - ref.mean) / ref.sd
+    return ("abaixo" if z < -2 else "acima" if z > 2 else "dentro"), z
+
+
+def verdict(net: float, ref: Reference) -> str:
+    """Um período contra a média e o desvio por período do backtest."""
+    key, z = verdict_key(net, ref)
+    word = {"abaixo": "muito abaixo do", "acima": "muito acima do", "dentro": "dentro do"}[key]
+    return f"{word} esperado ({z:+.1f} desvios)"
+
+
+# ---------------------------------------------------------------- o ciclo em aberto
+
+
+@dataclass
+class Cycle:
+    now: datetime
+    reports: list[CycleReport]  # um por estratégia com período em aberto
+    waiting: dict[str, datetime]  # estratégia que ainda não começou → quando começa
+    stale: list[str]  # sem período aberto: a decisão da hora ainda não saiu
+    pending: list[str]
+    stored: int = 0  # períodos fechados cujo resultado por ativo foi gravado agora
+    warnings: list[str] = field(default_factory=list)
+
+
+def build_cycle(
+    journal: Journal,
+    cfg: SignalsConfig,
+    rest: Getter,
+    now_ms: int,
+    write: bool,
+    cache: PanelCache | None = None,
+) -> Cycle:
+    """Mede o período em aberto de cada estratégia com o preço de agora.
+
+    write=True também grava o resultado por ativo dos períodos fechados e o que este
+    relatório previu (é o que a tarefa agendada faz). write=False só lê: serve à tela.
+    O cache das barras, se vier, é só lido: busca na API apenas as horas que faltam.
+    """
+    now = datetime.fromtimestamp(now_ms / 1000, tz=UTC).replace(tzinfo=None)
+    runs, pending, waiting = official_runs(journal, cfg, now)
+    live = [r for r in runs if r.ts + timedelta(hours=r.decision.horizon_h) > now]
+    stale = [r.strategy for r in runs if r not in live]
+    unrecorded = journal.unrecorded_periods() if write else pl.DataFrame({"ts": [], "strategy": []})
+    cycle = Cycle(now, [], waiting, stale, pending)
+    if not live and not unrecorded.height:
+        return cycle
+
+    starts = [r.ts for r in live] + unrecorded["ts"].to_list()
+    symbols = {x.symbol for r in live for x in r.holdings if x.weight != 0}
+    for row in unrecorded.iter_rows(named=True):
+        symbols |= {x.symbol for x in journal.holdings(row["strategy"], row["ts"]) if x.weight}
+    span = int((now - min(starts)).total_seconds() // 3600)
+    longest = max(s.horizon_h for s in cfg.strategies.values())
+    panel, _ = live_panel(rest, sorted(symbols), max(48, span + longest + 4), now_ms, cache)
+    prices = fetch_prices(rest)
+
+    def measure() -> None:
+        for r in live:
+            rep = current_report(r, now, panel, prices)
+            cycle.reports.append(rep)
+            if write:
+                ok = bool(rep.measured)
+                journal.write_cycle_report(
+                    rep.strategy, rep.ts, now, rep.minutes_left,
+                    rep.gross if ok else None, rep.funding if ok else None,
+                    rep.cost, rep.net if ok else None, len(rep.lines),
+                )  # fmt: skip
+
+    if write:
+        with journal.transaction():
+            cycle.stored, cycle.warnings = backfill(journal, panel)
+            measure()
+    else:
+        measure()
+    return cycle
+
+
+def coin_totals(reports: list[CycleReport], allocation: dict[str, float]) -> list[dict]:
+    """Resultado de cada moeda na carteira inteira (fração do capital total), com a parte
+    de cada estratégia. Uma estratégia pode comprar o que outra vende: elas se compensam."""
+    coins: dict[str, dict] = {}
+    for r in reports:
+        share = allocation.get(r.strategy, 0.0)
+        for x in r.measured:
+            c = coins.setdefault(x.symbol, {"symbol": x.symbol, "net": 0.0, "parts": {}})
+            c["net"] += share * x.net
+            c["parts"][r.strategy] = (x.side, share * x.net)
+    return sorted(coins.values(), key=lambda c: c["net"])
+
+
+def headline(reports: list[CycleReport], allocation: dict[str, float], capital: float,
+             names: dict[str, str]) -> str:  # fmt: skip
+    """Uma frase simples sobre o ciclo: quanto deu e o que mais pesou."""
+    if not reports:
+        return "Nenhum período em aberto para medir."
+    total = sum(r.net * allocation.get(r.strategy, 0.0) for r in reports)
+    state = "Quase zerado" if abs(total) < 0.001 else "No lucro" if total > 0 else "No prejuízo"
+    coins = coin_totals(reports, allocation)
+    if not coins:
+        return f"{state}."
+    big = max(coins, key=lambda c: sum(abs(v) for _, v in c["parts"].values()))
+    gross = sum(abs(v) for _, v in big["parts"].values())
+    sides = {side for side, _ in big["parts"].values()}
+    if len(big["parts"]) > 1 and len(sides) > 1 and abs(big["net"]) < 0.25 * gross:
+        who = {1: [], -1: []}
+        for k, (side, _) in big["parts"].items():
+            who[side].append(names.get(k, k))
+        return (f"{state}. {big['symbol']} foi o maior movimento, mas {' e '.join(who[1])} "
+                f"compra{'m' if len(who[1]) > 1 else ''} e {' e '.join(who[-1])} "
+                f"vende{'m' if len(who[-1]) > 1 else ''}: um ganho cancela o outro.")  # fmt: skip
+    usdt = big["net"] * capital
+    return (f"{state}. Maior movimento: {big['symbol']} "
+            f"({'+' if usdt >= 0 else '−'}{abs(usdt):,.2f} USDT).")  # fmt: skip
+
+
+# ---------------------------------------------------------------- lições
+
+
+@dataclass(frozen=True)
+class Evidence:
+    dimension: str
+    key: str
+    n: int
+    mean: float
+    t_stat: float
+    p_adj: float
+    weeks: int
+    agree: float  # fração das semanas com o mesmo sinal da média
+
+    @property
+    def direction(self) -> int:
+        return 1 if self.mean > 0 else -1
+
+    @property
+    def id(self) -> str:
+        return f"{self.dimension}:{self.key}:{self.direction}"
+
+    @property
+    def rule(self) -> str:
+        verb = "ganha" if self.direction > 0 else "perde"
+        if self.dimension == "estrategia_lado":
+            strategy, side = self.key.split("|")
+            what = f"em {strategy}, as {'compras' if side == 'compra' else 'vendas'}"
+        elif self.dimension == "estrategia_hora":
+            strategy, hour = self.key.split("|")
+            what = f"{strategy}, no rebalanceamento das {hour}"
+        else:
+            what = f"posições em {self.key}"
+        return f"{what} {verb} de forma sistemática ({pct(self.mean, 3)} por período)"
+
+
+@dataclass
+class Scan:
+    found: list[Evidence]
+    groups: int  # grupos com amostra suficiente (as comparações da correção)
+    largest: int  # maior amostra entre todos os grupos
+    best_key: str
+
+
+def observations(assets: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
+    """Uma linha por (dimensão, grupo, período): `value` é o resultado daquele grupo."""
+    schema = {"dimension": pl.String, "key": pl.String, "ts": pl.Datetime("us"),
+              "value": pl.Float64}  # fmt: skip
+    parts = []
+    if not assets.is_empty():
+        a = assets.with_columns((pl.col("gross") - pl.col("funding_cost")).alias("net"))
+        side = a.group_by("strategy", "ts", "side").agg(pl.col("net").sum().alias("value"))
+        parts.append(side.select(
+            pl.lit("estrategia_lado").alias("dimension"),
+            (pl.col("strategy") + "|" + pl.when(pl.col("side") > 0).then(pl.lit("compra"))
+             .otherwise(pl.lit("venda"))).alias("key"), "ts", "value"))  # fmt: skip
+        coin = a.group_by("symbol", "ts").agg(pl.col("net").sum().alias("value"))
+        parts.append(coin.select(pl.lit("moeda").alias("dimension"), pl.col("symbol").alias("key"),
+                                 "ts", "value"))  # fmt: skip
+    o = outcomes.filter(pl.col("net").is_not_null()) if "net" in outcomes.columns else outcomes
+    if not o.is_empty():
+        parts.append(o.select(
+            pl.lit("estrategia_hora").alias("dimension"),
+            (pl.col("strategy") + "|" + pl.col("ts").dt.strftime("%Hh UTC")).alias("key"),
+            "ts", pl.col("net").alias("value")))  # fmt: skip
+    if not parts:
+        return pl.DataFrame(schema=schema)
+    return pl.concat(parts).select(schema.keys()).cast(schema)
+
+
+def _p_value(v: np.ndarray, sign: float) -> float:
+    """p-valor bilateral de média zero; 1 se a média trocou de sinal ou não dá para medir."""
+    if len(v) < 2 or v.std(ddof=1) == 0 or np.sign(v.mean()) != sign:
+        return 1.0
+    t = v.mean() / (v.std(ddof=1) / math.sqrt(len(v)))
+    return float(2 * stats.t.sf(abs(t), len(v) - 1))
+
+
+def mine_lessons(obs: pl.DataFrame) -> Scan:
+    """Procura grupos cujo resultado médio é diferente de zero de forma robusta.
+
+    Para virar candidata, a média do grupo tem que: ter `MIN_CASES` períodos; passar no teste
+    t com correção de Bonferroni (uma comparação por grupo com amostra suficiente); ter o
+    mesmo sinal na maioria das semanas; e continuar significativa tirando qualquer semana
+    sozinha (um efeito de uma semana só não é padrão).
+    """
+    candidates, largest, best_key = [], 0, "-"
+    for (dim, key), g in obs.group_by("dimension", "key"):
+        n = g.height
+        if n > largest:
+            largest, best_key = n, f"{key}"
+        if n < MIN_CASES:
+            continue
+        g = g.with_columns((pl.col("ts").dt.iso_year() * 100 + pl.col("ts").dt.week()).alias("wk"))
+        v, wk = g["value"].to_numpy(), g["wk"].to_numpy()
+        if v.std(ddof=1) == 0:
+            continue
+        mean = float(v.mean())
+        t = mean / (v.std(ddof=1) / math.sqrt(n))
+        p = _p_value(v, np.sign(mean))
+        weeks = [w for w in np.unique(wk) if (wk == w).sum() >= MIN_PER_WEEK]
+        agree = float(
+            np.mean([np.sign(v[wk == w].mean()) == np.sign(mean) for w in weeks]) if weeks else 0
+        )
+        worst = max((_p_value(v[wk != w], np.sign(mean)) for w in weeks), default=1.0)
+        candidates.append((dim, key, n, mean, t, max(p, worst), len(weeks), agree))
+    m = len(candidates)
+    found = []
+    for dim, key, n, mean, t, p, weeks, agree in candidates:
+        p_adj = min(1.0, p * m)
+        if p_adj < ALPHA and weeks >= MIN_WEEKS and agree >= WEEK_AGREEMENT:
+            found.append(Evidence(dim, key, n, mean, t, p_adj, weeks, agree))
+    found.sort(key=lambda e: e.p_adj)
+    return Scan(found, m, largest, best_key)
+
+
+def update_lessons(journal: Journal, scan: Scan, now: datetime) -> dict[str, list[str]]:
+    """Aplica a varredura à tabela de lições. Devolve o que mudou, por tipo de mudança.
+
+    Candidata: aparece uma vez e espera a sua decisão. Ativa (aprovada) que para de se
+    confirmar, ou passa da validade, vira vencida. Recusada nunca volta sozinha.
+    """
+    existing = {r["id"]: r for r in journal.lessons().iter_rows(named=True)}
+    changes: dict[str, list[str]] = {"nova": [], "vencida": [], "reaberta": []}
+    seen = set()
+    for e in scan.found:
+        seen.add(e.id)
+        old = existing.get(e.id)
+        status, created = "candidata", now
+        valid_until = now + timedelta(days=VALID_DAYS)
+        if old:
+            created = old["created_at"]
+            if old["status"] in ("ativa", "recusada"):
+                status, valid_until = old["status"], old["valid_until"]
+            elif old["status"] == "vencida":
+                changes["reaberta"].append(e.rule)
+        else:
+            changes["nova"].append(e.rule)
+        journal.upsert_lesson({
+            "id": e.id, "rule": e.rule, "dimension": e.dimension, "key": e.key,
+            "direction": e.direction, "n": e.n, "mean": e.mean, "t_stat": e.t_stat,
+            "p_adj": e.p_adj, "weeks": e.weeks, "status": status, "created_at": created,
+            "updated_at": now, "valid_until": valid_until,
+        })  # fmt: skip
+    for lid, old in existing.items():
+        expired = old["valid_until"] < now
+        gone = lid not in seen
+        if old["status"] == "ativa" and (gone or expired):
+            journal.set_lesson_status(lid, "vencida", now)
+            changes["vencida"].append(old["rule"])
+        elif old["status"] == "candidata" and gone:
+            journal.set_lesson_status(lid, "vencida", now)
+    return changes
+
+
+# ---------------------------------------------------------------- texto
+
+
+def _contrib(x: AssetLine) -> str:
+    return f"{x.symbol} ({'compra' if x.side > 0 else 'venda'}) {pct(x.net, 3)}"
+
+
+def render_strategy(r: CycleReport, ref: Reference, capital: float, share: float,
+                    closed_net: list[float], last: dict | None) -> list[str]:  # fmt: skip
+    state = "fecha" if r.minutes_left >= 0 else "fechou"
+    left = f"{abs(r.minutes_left) // 60} h {abs(r.minutes_left) % 60:02d} min"
+    out = [f"== {r.strategy} · decisão de {brt(r.ts)} · {state} em {left} "
+           f"(resultado parcial, preço de agora)"]  # fmt: skip
+    usdt = r.net * capital * share
+    out.append(f"   Líquido {pct(r.net)} = bruto {pct(r.gross)} · funding {pct(-r.funding)} · "
+               f"custo {pct(-r.cost)}  (≈ {usdt:+.2f} USDT em {capital * share:,.0f})")  # fmt: skip
+    out.append(f"   Contra o backtest: {verdict(r.net, ref)}; esperado por período "
+               f"{pct(ref.mean)} ± {ref.sd * 100:.2f}%")  # fmt: skip
+    n = len(r.measured)
+    if n:
+        out.append(f"   Acertou {r.hits} de {n} posições · compras {pct(r.side_net(1))} · "
+                   f"vendas {pct(r.side_net(-1))} · exposição {r.exposure * 100:.0f}% · "
+                   f"{r.entered} entraram e {r.exited} saíram nesta decisão")  # fmt: skip
+        ranked = sorted(r.measured, key=lambda x: x.net)
+        best = [x for x in ranked[::-1][:3] if x.net > 0]
+        worst = [x for x in ranked[:3] if x.net < 0]
+        if best:
+            out.append("   Deu certo:  " + " · ".join(_contrib(x) for x in best))
+        if worst:
+            out.append("   Deu errado: " + " · ".join(_contrib(x) for x in worst))
+    total = sum(closed_net) + r.net
+    expected, half, status = band(total, len(closed_net) + 1, ref)
+    small = " (poucos períodos: só pega desastre)" if len(closed_net) < 30 else ""
+    out.append(f"   Acumulado em papel ({len(closed_net)} fechados + este): {pct(total)} · faixa "
+               f"{pct(expected - half)} a {pct(expected + half)} · {status}{small}")  # fmt: skip
+    if last:
+        diff = last["final"] - last["predicted"]
+        out.append(f"   Relatório anterior ({brt(last['ts'])}): previu {pct(last['predicted'])}, "
+                   f"fechou {pct(last['final'])} (erro do parcial {pct(diff)})")  # fmt: skip
+    for w in r.warnings:
+        out.append(f"   ! {w}")
+    return out
+
+
+def render_lessons(journal: Journal, scan: Scan | None, changes: dict[str, list[str]]) -> list[str]:
+    out = ["== O que a memória aprendeu"]
+    active = journal.lessons("ativa")
+    cand = journal.lessons("candidata")
+    if scan is not None:
+        if not scan.largest:
+            out.append("   Nenhum período fechado com resultado por ativo ainda: só o registro.")
+        elif not scan.groups:
+            out.append(f"   Ainda não há amostra para concluir nada: o maior grupo tem "
+                       f"{scan.largest} período(s) ({scan.best_key}); o mínimo é {MIN_CASES}, "
+                       f"em {MIN_WEEKS}+ semanas.")  # fmt: skip
+        else:
+            out.append(f"   Procurei padrões em {scan.groups} grupos com {MIN_CASES}+ "
+                       f"períodos (maior: {scan.largest}); "
+                       f"candidatas: {len(scan.found)}.")  # fmt: skip
+    for kind, label in (("nova", "Nova lição candidata"), ("vencida", "Lição vencida"),
+                        ("reaberta", "Lição de volta para revisão")):  # fmt: skip
+        out += [f"   {label}: {rule}" for rule in changes.get(kind, [])]
+    for row in active.iter_rows(named=True):
+        out.append(f"   Ativa: {row['rule']} (válida até {brt(row['valid_until'], '%d/%m')})")
+    if cand.height:
+        out.append(f"   {cand.height} lição(ões) candidata(s) esperando a sua decisão: "
+                   "cripto licoes")  # fmt: skip
+    return out
+
+
+def render_total(reports: list[CycleReport], cfg: SignalsConfig) -> list[str]:
+    capital = cfg.capital_usdt
+    net = sum(r.net * cfg.allocation.get(r.strategy, 0.0) for r in reports)
+    return [f"== Carteira (as {len(reports)} estratégias somadas, capital {capital:,.0f} USDT): "
+            f"{pct(net)} parcial ≈ {net * capital:+.2f} USDT"]  # fmt: skip

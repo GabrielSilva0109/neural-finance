@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 import polars as pl
 
+from neural_finance.features.cross_section import Stops
+
 
 def target_weights(score: np.ndarray, mask: np.ndarray, k: int) -> np.ndarray:
     """Pesos de uma linha. Sem 2k elegíveis com nota, fica sem posição."""
@@ -71,6 +73,7 @@ class Step:
     funding: float
     unscaled: float  # retorno da carteira sem escala, líquido de funding (entra no histórico)
     positions: int
+    stopped: int = 0  # posições encerradas no stop (o custo da saída já está em `cost`)
 
     @property
     def net(self) -> float:
@@ -147,6 +150,7 @@ def iter_portfolio(
     vol_window: int = 90,
     prior_vol: float = 0.6,
     state: State | None = None,
+    stops: Stops | None = None,
 ) -> Iterator[Step]:
     """Os rebalanceamentos em ordem. Todas as matrizes: linhas = `times`.
 
@@ -155,6 +159,8 @@ def iter_portfolio(
     target_vol / volatilidade dos últimos `vol_window` períodos da carteira sem escala
     (só passado), limitada a 1. Sem histórico suficiente, usa `prior_vol`.
     state: de onde continuar (o ao vivo passa o que está no diário); None = do zero.
+    stops: resultado de cada ativo com stop (ver forward_stops); None = sem stop. Posição
+    parada sai antes do fim do período e paga um custo de saída a mais (`cost_per_side`).
     """
     state = state or State.empty(score.shape[1])
     base_prev, prev = state.base, state.weights
@@ -168,10 +174,15 @@ def iter_portfolio(
         scale, vol = exposure_for(history, target_vol, periods_per_year, vol_window, prior_vol)
         w = base * scale
         turnover = float(np.abs(w - prev).sum())
-        gross, funding, unscaled = period_result(base, scale, fwd_ret[i], fwd_funding[i])
+        ret_i, fund_i, hit = fwd_ret[i], fwd_funding[i], np.zeros(len(base), bool)
+        if stops is not None:
+            ret_i, fund_i, hit = stops.pick(i, base, ret_i, fund_i)
+            hit &= held
+        gross, funding, unscaled = period_result(base, scale, ret_i, fund_i)
+        cost = (turnover + float(np.abs(w[hit]).sum())) * cost_per_side
         yield Step(
-            t, base, w, scale, vol, turnover, turnover * cost_per_side,
-            gross, funding, unscaled, int(held.sum()),
+            t, base, w, scale, vol, turnover, cost,
+            gross, funding, unscaled, int(held.sum()), int(hit.sum()),
         )  # fmt: skip
         if held.any():
             history.append(unscaled)
@@ -191,11 +202,12 @@ def run_portfolio(
     periods_per_year: float = 365 * 3,
     vol_window: int = 90,
     prior_vol: float = 0.6,
+    stops: Stops | None = None,
 ) -> pl.DataFrame:
     """Uma linha por rebalanceamento (ver iter_portfolio)."""
     steps = iter_portfolio(
         times, score, mask, fwd_ret, fwd_funding, k, cost_per_side, k_exit, target_vol,
-        periods_per_year, vol_window, prior_vol,
+        periods_per_year, vol_window, prior_vol, stops=stops,
     )  # fmt: skip
     rows = [
         (s.ts, s.gross, s.funding, s.turnover, s.cost, s.net, s.positions, s.exposure)

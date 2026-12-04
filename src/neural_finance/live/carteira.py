@@ -35,10 +35,12 @@ from neural_finance.backtest.portfolio import (
 )
 from neural_finance.config import load_yaml
 from neural_finance.features.cross_section import (
+    cap_extremes,
     compute_features,
     cross_rank,
     eligible,
     forward_returns,
+    forward_stops,
 )
 from neural_finance.journal.store import Decision, Fetch, Holding, Journal
 from neural_finance.venues.binance.collect import (
@@ -56,6 +58,10 @@ class Strategy(BaseModel):
     feature: str
     sign: int
     horizon_h: int
+    # Opcionais (None = como no backtest da rodada 4). Mudar qualquer um muda a estratégia:
+    # só vale depois do teste antes/depois (scripts/cripto/ab_filtros.py).
+    value_cap: float | None = None  # tira do universo quem tem |feature| acima disso
+    stop_loss: float | None = None  # fecha a posição se o preço andar isso contra ela
 
 
 class Reference(BaseModel):
@@ -81,6 +87,7 @@ class SignalsConfig(BaseModel):
     cache_dir: Path | None = None  # barras e funding já baixados; None: baixa tudo toda vez
     run_delay_minutes: int
     late_warning_minutes: int
+    min_liquidity_usd: float | None = None  # piso do volume de 30 dias para entrar no universo
     net_min_share: float = 0.25  # ordens consolidadas: abaixo disso as estratégias se anulam
     journal: Path
     reference: dict[str, Reference]
@@ -370,10 +377,12 @@ def run_strategy(
     if len(slots) == 0 or p.hours[slots[-1]] != tau64:
         raise RuntimeError(f"o painel não cobre o rebalanceamento de {tau:%Y-%m-%d %H:%M} UTC")
     times = p.hours[slots]
-    mask = eligible(p, slots, cfg.universe_top, min_h)
+    mask = eligible(p, slots, cfg.universe_top, min_h, cfg.min_liquidity_usd)
     value = prep.feats[s.feature][slots]
+    mask = cap_extremes(value, mask, s.value_cap)
     score = s.sign * cross_rank(value, mask)
     ret, fund = forward_returns(p, slots, h)
+    stops = forward_stops(p, slots, h, s.stop_loss) if s.stop_loss else None
     run = Run(name, tau, True, None, [], previous)  # type: ignore[arg-type]
 
     # 1-2. estado do diário e fechamento do período anterior
@@ -385,17 +394,21 @@ def run_strategy(
         missing = [x.symbol for x in held if x.weight != 0 and x.symbol not in col]
         base_prev = _vector(held, col, n, "base_weight")
         if not journal.has_outcome(name, last.ts):
-            gross, funding, unscaled = period_result(base_prev, last.exposure, ret[pos], fund[pos])
+            r_pos, f_pos, stop_cost = ret[pos], fund[pos], 0.0
+            if stops is not None:
+                r_pos, f_pos, hit = stops.pick(pos, base_prev, r_pos, f_pos)
+                stop_cost = float(np.abs(base_prev * last.exposure)[hit].sum()) * cfg.cost_per_side
+            gross, funding, unscaled = period_result(base_prev, last.exposure, r_pos, f_pos)
             if missing:
                 gross = funding = unscaled = math.nan
                 run.warnings.append(f"sem preço para {', '.join(missing)}: resultado não medido")
             end = last.ts + timedelta(hours=h)
             journal.write_outcome(
-                name, last.ts, end, _nan_to_none(gross), _nan_to_none(funding), last.cost,
-                _nan_to_none(unscaled), last.positions,
+                name, last.ts, end, _nan_to_none(gross), _nan_to_none(funding),
+                last.cost + stop_cost, _nan_to_none(unscaled), last.positions,
             )  # fmt: skip
             if last.mode == "paper":
-                run.closed = Closed(last.ts, end, gross, funding, last.cost)
+                run.closed = Closed(last.ts, end, gross, funding, last.cost + stop_cost)
         state = State(base_prev, _vector(held, col, n, "weight"), journal.history(name, tau))
         replay = np.arange(pos + 1, len(times) - 1)
     else:
@@ -412,6 +425,7 @@ def run_strategy(
         times[replay], score[replay], mask[replay], ret[replay], fund[replay], cfg.k,
         cfg.cost_per_side, cfg.k_exit, cfg.target_vol, cfg.periods_per_year(name),
         cfg.vol_window(name), cfg.prior_vol, state=state,
+        stops=stops.rows(replay) if stops is not None else None,
     )  # fmt: skip
     for i, step in zip(replay, steps, strict=True):
         _write_replay(

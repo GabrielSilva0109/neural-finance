@@ -36,3 +36,8 @@ reference:
   funding_8h: {mean: 0.000252, sd: 0.007125}
   funding_24h: {mean: 0.000830, sd: 0.013491}
   momentum_30d_8h: {mean: 0.000233, sd: 0.007215}
+
+# Ajustes opcionais testados em 04/12/2026 (scripts/cripto/ab_filtros.py e ab_risco.py).
+# Todos DESLIGADOS: nenhum passou no critério (melhorar pesquisa E reservado). Ver
+# data/research/ab/. Para ligar, por estratégia: value_cap (teto de |funding 72h|) e
+# stop_loss (fração de preço contra a posição); global: min_liquidity_usd (volume de 30 dias).

@@ -120,6 +120,7 @@ BRT = timedelta(hours=-3)
 NAMES = {"funding_8h": "Funding 8h", "funding_24h": "Funding 24h",
          "momentum_30d_8h": "Momentum 30d"}  # fmt: skip
 SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
+WINDOW_PROFILE = Path("data/janela/edge")  # perfil só da janela: não mexe no seu Edge
 APP_URL = re.compile(r"--app=http://127\.0\.0\.1:(\d+)/")  # a janela no Edge, pela linha de comando
 
 
@@ -186,6 +187,7 @@ class Worker:
         self._report: tuple[float, dict[str, Any]] | None = None
         self._memory: tuple[float, dict[str, Any]] | None = None
         self._synced = False
+        self._demo_ok = False  # a chave do demo já funcionou nesta execução
 
     def now_ms(self) -> int:
         """Relógio da Binance sem um pedido a cada atualização: a diferença para o
@@ -268,16 +270,19 @@ class Worker:
         positions, equity, connected = None, None, False
         account, rest, prices_from = "sem chave do demo no .env", self.rest, "Binance Futures"
         if self.account is not None:
-            rest, prices_from = self.exec_rest, "Binance Demo"  # preços de onde você executa
             try:
                 if not self._synced:
                     self.account.sync_clock()
                     self._synced = True
                 positions, equity = fetch_positions(self.account), fetch_equity(self.account)
-                connected = True
+                connected = self._demo_ok = True
                 account = f"demo conectado · {len(positions)} posições abertas"
             except AccountError as exc:
                 account = f"demo: {exc}"
+            if self._demo_ok:  # preços e moedas de onde você executa (falha passageira não troca)
+                rest, prices_from = self.exec_rest, "Binance Demo"
+            else:  # chave que o demo nunca aceitou (de outra conta, sem permissão): como sem chave
+                account += " · usando os preços e as moedas do mercado real"
         market = self.market(rest)
         prices = fetch_prices(rest)
         if self.capital:
@@ -534,7 +539,9 @@ def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
         line["porque"] = per_symbol.get(x.symbol, [])
         e = found.get(x.symbol) if x.weight else None  # só o que está na carteira recomendada
         line["entrada"] = entry_view(e, x.price) if e else None
-        if line["entrada"] and line["entrada"]["pct"] is not None:
+        # o placar conta só o que entra de verdade: "pequeno demais" e "sem par" ficam de fora
+        operated = x.status not in ("abaixo do mínimo", "sem par")
+        if operated and line["entrada"] and line["entrada"]["pct"] is not None:
             measured += 1
             favor += line["entrada"]["pct"] > 0
         lines.append(line)
@@ -848,6 +855,7 @@ class Server(ThreadingHTTPServer):
         self.worker, self.token = worker, token
         self.lock = threading.Lock()
         self.seen = time.monotonic()
+        self.closing = False  # a página avisou que fechou (pagehide)
 
     def call(self, fn: Any, *args: Any) -> dict[str, Any]:
         with self.lock:
@@ -894,6 +902,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         # sai logo, a menos que a página volte (F5): qualquer chamada dela renova `seen`
         self.server.seen = min(self.server.seen, time.monotonic() - IDLE_EXIT_S + CLOSE_GRACE_S)
+        self.server.closing = True
         self._reply(204)
 
     def do_GET(self) -> None:
@@ -906,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._token_ok(query):
             return
-        self.server.seen = time.monotonic()
+        self.server.seen, self.server.closing = time.monotonic(), False
         worker = self.server.worker
         if url.path == "/api/estado":
             body = self.server.call(lambda: view(worker.snapshot(), worker.cfg))
@@ -1021,6 +1030,37 @@ def stale_windows(
     return pids
 
 
+def window_alive(processes: str, profile: Path, port: int) -> bool:
+    """A janela desta execução ainda está aberta (o processo do Edge dela existe)?
+
+    Minimizada ou atrás de outra, o Edge pode segurar os relógios da página e o sinal de vida
+    atrasa: antes de sair por falta de sinal, o servidor confere se a janela ainda existe.
+    """
+    mine = f"--user-data-dir={profile}".lower()
+    for line in processes.splitlines():
+        _, _, cmd = line.strip().partition("	")
+        app = APP_URL.search(cmd)
+        if mine in cmd.lower() and "--type=" not in cmd and app and int(app.group(1)) == port:
+            return True
+    return False
+
+
+def edge_processes() -> str | None:
+    """Uma linha por processo do Edge: "pid<TAB>linha de comando". None se não deu para ler."""
+    if os.name != "nt":
+        return None
+    query = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+             "ForEach-Object { [string]$_.ProcessId + [char]9 + $_.CommandLine }")  # fmt: skip
+    try:
+        return subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", query],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def port_listening(port: int) -> bool:
     with socket.socket() as sock:
         sock.settimeout(0.3)
@@ -1033,19 +1073,10 @@ def close_stale_windows(profile: Path, port: int) -> int:
     A página também se fecha sozinha quando o servidor recusa o código antigo, mas o Edge só
     recarrega uma página de erro de tempos em tempos (pode levar minutos).
     """
-    if os.name != "nt":
+    out = edge_processes()
+    if out is None:
         return 0
-    query = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
-             "ForEach-Object { [string]$_.ProcessId + [char]9 + $_.CommandLine }")  # fmt: skip
     hidden = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        out = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", query],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-            creationflags=hidden,
-        ).stdout  # fmt: skip
-    except (OSError, subprocess.TimeoutExpired):
-        return 0
     pids = stale_windows(out, profile, port, port_listening)
     for pid in pids:
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
@@ -1059,13 +1090,16 @@ def open_window(url: str) -> None:
         print("Edge não encontrado: abrindo no navegador padrão (sem 'sempre na frente').")
         webbrowser.open(url)
         return
-    profile = resolve(Path("data/janela/edge"))  # perfil só da janela: não mexe no seu Edge
+    profile = resolve(WINDOW_PROFILE)
     if closed := close_stale_windows(profile, urlsplit(url).port or PORT):
         print(f"Fechei {closed} janela(s) de uma execução anterior.", flush=True)
         time.sleep(1)  # o Edge solta o perfil
     subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}",
                       "--window-size=1100,760", "--no-first-run", "--no-default-browser-check",
-                      "--hide-crash-restore-bubble"])  # fmt: skip
+                      "--hide-crash-restore-bubble",
+                      # minimizada ou atrás do app da Binance, a página continua no ritmo normal
+                      "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                      "--disable-backgrounding-occluded-windows"])  # fmt: skip
 
 
 def main() -> None:
@@ -1091,9 +1125,19 @@ def main() -> None:
     else:
         open_window(url)
         print(f"Janela aberta (127.0.0.1:{port}). Feche a janela para sair.", flush=True)
+    profile = resolve(WINDOW_PROFILE)
     try:
-        while time.monotonic() - server.seen < IDLE_EXIT_S:
+        while True:
             time.sleep(1)
+            if time.monotonic() - server.seen < IDLE_EXIT_S:
+                continue
+            if args.sem_janela or server.closing:
+                break  # a página avisou que fechou e não voltou
+            # sem sinal, mas sem aviso de fechar: só sai se a janela não existe mais
+            out = edge_processes()
+            if out is None or not window_alive(out, profile, port):
+                break
+            server.seen = time.monotonic()  # está aberta, só quieta (minimizada): segue
     except KeyboardInterrupt:
         pass
     server.shutdown()

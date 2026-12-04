@@ -86,3 +86,15 @@ def test_learning_entry_says_what_changed_in_the_memory():
     assert text["forte"].startswith("ENA (ganho) ganhou força: t 1,50 → 2,00")
     first = janela.learning_entry(None, before, [])
     assert first["itens"][0]["texto"].startswith("Estudou 20 ciclos")
+
+
+def test_window_alive_only_for_this_runs_main_process():
+    processes = "\n".join([
+        line(10, app(8765), rf"--user-data-dir={PROFILE}", "--window-size=1100,760"),
+        line(11, "--type=renderer", rf"--user-data-dir={PROFILE}", app(8766)),  # filho: não conta
+        line(12, app(8767), r"--user-data-dir=C:\outro"),  # o seu Edge: não conta
+    ])  # fmt: skip
+    assert janela.window_alive(processes, PROFILE, 8765)
+    assert not janela.window_alive(processes, PROFILE, 8766)
+    assert not janela.window_alive(processes, PROFILE, 8767)
+    assert not janela.window_alive("", PROFILE, 8765)

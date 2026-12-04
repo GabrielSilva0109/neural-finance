@@ -24,7 +24,7 @@ import numpy as np
 import polars as pl
 from scipy import stats
 
-from neural_finance.features.cross_section import forward_returns
+from neural_finance.features.cross_section import forward_returns, forward_stops
 from neural_finance.journal.store import Holding, Journal
 from neural_finance.live.carteira import Reference, Run, SignalsConfig, official_runs
 from neural_finance.venues.binance.collect import PanelCache, live_panel
@@ -127,7 +127,9 @@ class CycleReport:
         return float(sum(x.net for x in self.measured if x.side == side))
 
 
-def current_report(run: Run, now: datetime, panel: Panel, prices: dict[str, float]) -> CycleReport:
+def current_report(
+    run: Run, now: datetime, panel: Panel, prices: dict[str, float], stop: float | None = None
+) -> CycleReport:
     """O período em aberto da decisão `run`, medido com o preço de agora."""
     d = run.decision
     h = d.horizon_h
@@ -149,6 +151,14 @@ def current_report(run: Run, now: datetime, panel: Panel, prices: dict[str, floa
             closes = panel.close[:, j][np.isfinite(panel.close[:, j])]
             px = float(closes[-1]) if len(closes) else math.nan
         fund = float(paid[j]) if paid is not None and j is not None else math.nan
+        if stop and in_panel and j is not None and x.ref_price:
+            # parado numa hora que já fechou: sai no fechamento dela, como no resultado final
+            path = panel.close[row : last + 1, j] / x.ref_price - 1
+            with np.errstate(invalid="ignore"):
+                bad = np.flatnonzero(path * (1 if x.weight > 0 else -1) <= -stop)
+            if len(bad):
+                px = float(panel.close[row + bad[0], j])
+                fund = float(panel.funding[row : row + bad[0] + 1, j].sum())
         lines.append(asset_line(x, px if px is not None else math.nan, fund))
     end = run.ts + timedelta(hours=h)
     report = CycleReport(run.strategy, run.ts, end, h, d.exposure, d.cost,
@@ -166,7 +176,8 @@ def current_report(run: Run, now: datetime, panel: Panel, prices: dict[str, floa
 
 
 def closed_lines(
-    panel: Panel, ts: datetime, horizon_h: int, holdings: list[Holding]
+    panel: Panel, ts: datetime, horizon_h: int, holdings: list[Holding],
+    stop: float | None = None,
 ) -> list[AssetLine] | None:
     """Resultado final de cada posição de um período fechado, com as mesmas contas do
     backtest (`forward_returns`). None: a hora da decisão ou um ativo não está no painel."""
@@ -179,6 +190,12 @@ def closed_lines(
     if any(x.symbol not in col for x in held):
         return None
     ret, fund = forward_returns(panel, np.array([row]), horizon_h)
+    if stop:  # o resultado de cada posição já considera o stop, como o oficial
+        base = np.zeros(len(panel.symbols))
+        for x in held:
+            base[col[x.symbol]] = x.weight
+        ret, fund, _ = (a[None] for a in forward_stops(panel, np.array([row]), horizon_h, stop)
+                        .pick(0, base, ret[0], fund[0]))  # fmt: skip
     out = []
     for x in held:
         r, f = float(ret[0, col[x.symbol]]), float(fund[0, col[x.symbol]])
@@ -187,12 +204,15 @@ def closed_lines(
     return out
 
 
-def backfill(journal: Journal, panel: Panel) -> tuple[int, list[str]]:
+def backfill(
+    journal: Journal, panel: Panel, stops: dict[str, float | None] | None = None
+) -> tuple[int, list[str]]:
     """Grava o resultado por ativo dos períodos já fechados. Devolve (períodos, avisos)."""
     done, warnings = 0, []
     for r in journal.unrecorded_periods().iter_rows(named=True):
         lines = closed_lines(
-            panel, r["ts"], r["horizon_h"], journal.holdings(r["strategy"], r["ts"])
+            panel, r["ts"], r["horizon_h"], journal.holdings(r["strategy"], r["ts"]),
+            (stops or {}).get(r["strategy"]),
         )
         if lines is None:
             warnings.append(f"{r['strategy']} {brt(r['ts'])}: fora do painel, resultado por "
@@ -287,7 +307,7 @@ def build_cycle(
 
     def measure() -> None:
         for r in live:
-            rep = current_report(r, now, panel, prices)
+            rep = current_report(r, now, panel, prices, cfg.strategies[r.strategy].stop_loss)
             cycle.reports.append(rep)
             if write:
                 ok = bool(rep.measured)
@@ -299,7 +319,8 @@ def build_cycle(
 
     if write:
         with journal.transaction():
-            cycle.stored, cycle.warnings = backfill(journal, panel)
+            stops = {n: x.stop_loss for n, x in cfg.strategies.items()}
+            cycle.stored, cycle.warnings = backfill(journal, panel, stops)
             measure()
     else:
         measure()

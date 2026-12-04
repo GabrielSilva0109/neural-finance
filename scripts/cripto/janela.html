@@ -206,6 +206,14 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .linha-abrir:focus-visible { box-shadow: var(--anel); }
 .linha.apagada .moeda-nome, .linha.apagada .c-qtd strong { color: var(--texto-2); }
 .grupo-titulo { font-size: 12px; font-weight: 600; color: var(--texto-3); padding: 14px 12px 6px; letter-spacing: .02em; }
+.grupo-titulo.abre { padding: 8px 4px 4px; margin: 0; }
+.grupo-abre { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 8px; border-radius: var(--raio-sm);
+  cursor: pointer; font: inherit; color: var(--texto-3); }
+.grupo-abre:focus-visible { box-shadow: var(--anel); }
+.grupo-abre .seta-abre { transition: transform var(--dur-rapida) var(--curva-saida); }
+.grupo-abre[aria-expanded="true"] .seta-abre { transform: rotate(90deg); }
+.grupo-abre .grupo-qtd { font-weight: 500; color: var(--texto-3); }
+@media (hover: hover) { .grupo-abre:hover { color: var(--texto-2); background: var(--superficie-2); } }
 .moeda { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .avatar {
   width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -724,8 +732,8 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
       </div>
       <p class="nada" id="nada" hidden><span class="icone" data-icone="ok"></span>Nada a executar: a carteira já está no alvo.</p>
       <ul class="grupo" id="grupo-acao" aria-label="Ordens para executar"></ul>
-      <h3 class="grupo-titulo" id="titulo-resto" hidden>Sem ação agora</h3>
-      <ul class="grupo" id="grupo-resto" aria-label="Moedas sem ação"></ul>
+      <h3 class="grupo-titulo abre" id="titulo-resto" hidden><button class="grupo-abre" id="abre-resto" type="button" aria-expanded="false" aria-controls="grupo-resto"><span class="icone seta-abre" data-icone="seta"></span>Sem ação agora <span class="grupo-qtd" id="qtd-resto"></span></button></h3>
+      <ul class="grupo" id="grupo-resto" aria-label="Moedas sem ação" hidden></ul>
     </div>
   </section>
 
@@ -751,7 +759,7 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
       <li>As estratégias decidem às <b>22h, 06h e 14h</b> (Brasília). Cada uma escolhe 5 moedas para comprar e 5 para vender. Entre esses horários a decisão não muda.</li>
       <li>A cada 5 segundos a janela pega o <b>preço de agora</b> e transforma a decisão (% do capital) em quantidade: % × capital ÷ preço, arredondado ao lote da Binance. Por isso a quantidade muda um pouco entre as atualizações.</li>
       <li>Com a conta demo conectada, a janela desconta o que você já tem: a quantidade é só <b>o que falta</b>.</li>
-      <li><b>Desde a entrada</b>: quanto o preço andou a favor (+) ou contra (−) da posição desde a recomendação, isto é, a 1ª decisão em papel com ela. Só o preço, sem custo e sem funding. O placar ao lado do título conta quantas moedas estão a favor agora.</li>
+      <li><b>Desde a entrada</b>: quanto o preço andou a favor (+) ou contra (−) da posição desde a recomendação, isto é, a 1ª decisão em papel com ela. Só o preço, sem custo e sem funding. O placar ao lado do título conta quantas moedas estão a favor agora, só entre as que entram na carteira: as de <b>Sem ação agora</b> (pequenas demais para a ordem mínima ou fora do demo) ficam de fora. Esse grupo fica recolhido; clique no título para abrir.</li>
       <li><b>Clique numa moeda</b> para ver por que ela foi escolhida, o preço de entrada do modelo, o funding, a regra de saída e o que esperar.</li>
       <li><b>Reduzir e Fechar</b>: marque Reduce-Only no app, para não abrir posição do outro lado.</li>
     </ol>
@@ -1113,6 +1121,19 @@ function textoPilula(l, d) {
   return (seta ? seta + ' ' : '') + rotulo(l, d);
 }
 
+// "Sem ação agora" começa recolhido: só abre quando você clica (e lembra da escolha)
+let restoAberto = localStorage.getItem('resto-aberto') === '1';
+function aplicaResto() {
+  $('abre-resto').setAttribute('aria-expanded', String(restoAberto));
+  $('grupo-resto').hidden = !restoAberto;
+}
+$('abre-resto').addEventListener('click', () => {
+  restoAberto = !restoAberto;
+  localStorage.setItem('resto-aberto', restoAberto ? '1' : '0');
+  aplicaResto();
+});
+aplicaResto();
+
 function renderLinhas(d) {
   $('vazio').hidden = true; $('esqueleto').hidden = true; $('lista').hidden = false;
   $('lista').classList.toggle('com-conta', d.conectada);
@@ -1132,6 +1153,8 @@ function renderLinhas(d) {
   for (const [k, li] of st.linhas) if (!vistos.has(k)) { li.remove(); st.linhas.delete(k); }
   ordena($('grupo-acao'), acao); ordena($('grupo-resto'), resto);
   $('titulo-resto').hidden = !resto.length;
+  $('qtd-resto').textContent = `(${resto.length})`;
+  $('grupo-resto').hidden = !restoAberto;
   $('nada').hidden = acao.length > 0 || !d.linhas.length;
   const c = $('contador'); c.hidden = false; c.textContent = acao.length;
   $('fonte-precos').replaceChildren(icone('info', 'icone mini'), `Preços de agora: ${d.precos_de} · clique numa moeda para ver o porquê`);
@@ -1238,7 +1261,7 @@ function renderPlacar(d) {
   el.replaceChildren(h('span', {class: 'placar-barra', 'aria-hidden': 'true'},
     p.a_favor ? h('span', {class: 'a-favor', style: `flex:${p.a_favor}`}) : null,
     contra ? h('span', {class: 'contra', style: `flex:${contra}`}) : null), `${p.a_favor} de ${p.medidas} a favor`);
-  el.title = 'Acerto agora: das moedas na carteira recomendada, quantas andaram a favor desde a recomendação (só o preço, sem custo e sem funding).';
+  el.title = 'Acerto agora: das moedas que entram na carteira (as de "Sem ação agora" ficam de fora), quantas andaram a favor desde a recomendação (só o preço, sem custo e sem funding).';
   el.setAttribute('aria-label', `Acerto agora: ${p.a_favor} de ${p.medidas} moedas a favor desde a entrada`);
 }
 

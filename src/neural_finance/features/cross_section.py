@@ -7,6 +7,8 @@ confere que nada na linha t muda (regra 1).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from neural_finance.venues.binance.panel import Panel
@@ -87,14 +89,25 @@ def cross_rank(x: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 
 def eligible(
-    panel: Panel, rows: np.ndarray, top_n: int, min_history_h: int = 60 * 24
+    panel: Panel,
+    rows: np.ndarray,
+    top_n: int,
+    min_history_h: int = 60 * 24,
+    min_liquidity: float | None = None,
 ) -> np.ndarray:
     """Universo em cada linha de `rows`: negocia na hora, tem histórico mínimo e está entre
-    os `top_n` de volume financeiro dos últimos 30 dias (só passado)."""
+    os `top_n` de volume financeiro dos últimos 30 dias (só passado).
+
+    min_liquidity: piso, em USDT, do volume dos últimos 30 dias. Moeda pequena ou recém-listada
+    pode estar no top-N de um painel curto e ainda assim ser fina demais para operar.
+    """
     liquidity = _shift(rolling_sum(panel.quote_volume, 720))[rows]
     hist = history_hours(panel)[rows]
     trading = np.isfinite(panel.open[rows])
     base = trading & (hist >= min_history_h) & np.isfinite(liquidity)
+    if min_liquidity is not None:
+        with np.errstate(invalid="ignore"):
+            base &= liquidity >= min_liquidity
     out = np.zeros_like(base)
     for i in range(len(rows)):
         cand = np.flatnonzero(base[i])
@@ -132,3 +145,75 @@ def forward_returns(panel: Panel, rows: np.ndarray, horizon: int) -> tuple[np.nd
         ret[i] = exit_px / panel.open[t] - 1
         fund[i] = cf[end] - cf[t]
     return ret, fund
+
+
+def cap_extremes(value: np.ndarray, mask: np.ndarray, cap: float | None) -> np.ndarray:
+    """Tira do universo quem tem |valor| acima de `cap`. Funding muito fora do normal costuma
+    ser aperto (squeeze) em moeda fina, não carry a colher; o preço manda mais que o funding."""
+    if cap is None:
+        return mask
+    with np.errstate(invalid="ignore"):
+        return mask & ~(np.abs(value) > cap)
+
+
+@dataclass
+class Stops:
+    """Resultado de cada ativo se a posição for encerrada no stop, comprado ou vendido.
+
+    A posição sai no fechamento da primeira hora em que o preço anda `stop` contra ela (em
+    relação à abertura do período). Matrizes linhas × ativos, no mesmo formato de
+    `forward_returns`. `hit_*` marca quem foi parado.
+    """
+
+    ret_long: np.ndarray
+    fund_long: np.ndarray
+    hit_long: np.ndarray
+    ret_short: np.ndarray
+    fund_short: np.ndarray
+    hit_short: np.ndarray
+
+    def rows(self, idx: np.ndarray) -> Stops:
+        arrays = (self.ret_long, self.fund_long, self.hit_long,
+                  self.ret_short, self.fund_short, self.hit_short)  # fmt: skip
+        return Stops(*(a[idx] for a in arrays))
+
+    def pick(
+        self, i: int, base: np.ndarray, ret: np.ndarray, fund: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(retorno, funding, parado) de uma linha, conforme o lado de cada posição."""
+        long, short = base > 0, base < 0
+        r = np.where(long, self.ret_long[i], np.where(short, self.ret_short[i], ret))
+        f = np.where(long, self.fund_long[i], np.where(short, self.fund_short[i], fund))
+        hit = (long & self.hit_long[i]) | (short & self.hit_short[i])
+        return r, f, hit
+
+
+def forward_stops(panel: Panel, rows: np.ndarray, horizon: int, stop: float) -> Stops:
+    """Para cada linha de `rows`, o resultado de comprar e de vender cada ativo com stop.
+
+    Só usa fechamentos horários (sem olhar dentro da barra): a saída é o fechamento da hora
+    que passou do stop, o que é pior ou igual ao stop de verdade. Quem não é parado (ou não
+    tem preço) fica com o resultado de `forward_returns`.
+    """
+    ret, fund = forward_returns(panel, rows, horizon)
+    n_t, n_s = panel.shape
+    cf = np.vstack([np.zeros((1, n_s)), np.cumsum(panel.funding, axis=0)])
+    src = {"rl": ret, "fl": fund, "rs": ret, "fs": fund}
+    out = {k: a.copy() for k, a in src.items()}
+    hit_l, hit_s = np.zeros(ret.shape, bool), np.zeros(ret.shape, bool)
+    cols = np.arange(n_s)
+    for i, t in enumerate(rows):
+        if t + horizon >= n_t:
+            continue
+        path = panel.close[t : t + horizon] / panel.open[t] - 1  # hora m fecha em t+m+1
+        with np.errstate(invalid="ignore"):
+            bad_l, bad_s = path <= -stop, path >= stop
+        for bad, key_r, key_f, hit in (
+            (bad_l, "rl", "fl", hit_l), (bad_s, "rs", "fs", hit_s)
+        ):
+            any_hit = bad.any(axis=0)
+            m = bad.argmax(axis=0)
+            hit[i] = any_hit
+            out[key_r][i] = np.where(any_hit, path[m, cols], ret[i])
+            out[key_f][i] = np.where(any_hit, cf[t + m + 1, cols] - cf[t, cols], fund[i])
+    return Stops(out["rl"], out["fl"], hit_l, out["rs"], out["fs"], hit_s)

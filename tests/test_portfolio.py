@@ -166,3 +166,63 @@ def test_vol_target_scales_exposure_using_past_only():
         target_vol=0.2, periods_per_year=365 * 3, vol_window=60, prior_vol=0.6,
     )  # fmt: skip
     np.testing.assert_array_equal(out2["exposure"].to_numpy(), exp)
+
+
+def test_eligible_min_liquidity_drops_thin_assets():
+    p = make_panel()
+    rows = np.array([1600])
+    everyone = eligible(p, rows, top_n=6, min_history_h=100)
+    assert everyone[0].all()
+    thick = eligible(p, rows, top_n=6, min_history_h=100, min_liquidity=float(
+        np.median(p.quote_volume[880:1600].sum(0))))  # fmt: skip
+    assert thick[0].sum() == 3 and thick[0][-3:].all()
+
+
+def test_cap_extremes_removes_only_values_beyond_cap():
+    from neural_finance.features.cross_section import cap_extremes
+
+    value = np.array([[0.001, -0.05, 0.2, np.nan]])
+    mask = np.ones((1, 4), bool)
+    assert cap_extremes(value, mask, None).tolist() == mask.tolist()
+    assert cap_extremes(value, mask, 0.1)[0].tolist() == [True, True, False, True]
+
+
+def test_stops_exit_on_the_first_bad_close_and_match_no_stop_otherwise():
+    from neural_finance.features.cross_section import forward_stops
+
+    p = make_panel(n_t=100, n_s=3)
+    p.close[:] = p.open[:] = 100.0
+    p.close[13:, 0] = 90.0  # ativo 0 cai 10% na hora 12 (fecha em 13)
+    p.close[15:, 1] = 108.0  # ativo 1 sobe 8%
+    p.open[13:, 0] = 90.0
+    p.open[15:, 1] = 108.0
+    p.funding[12, 0] = 0.001
+    p.funding[15, 0] = 0.5  # depois do stop: não pode entrar
+    ret, fund = forward_returns(p, np.array([10]), 8)
+    st = forward_stops(p, np.array([10]), 8, 0.05)
+    assert st.hit_long[0].tolist() == [True, False, False]
+    assert st.hit_short[0].tolist() == [False, True, False]
+    assert st.ret_long[0, 0] == pytest.approx(-0.10)
+    assert st.fund_long[0, 0] == pytest.approx(0.001)  # só até a hora do stop
+    assert st.ret_short[0, 1] == pytest.approx(0.08)  # vendido: o stop mede o preço subindo
+    assert st.ret_long[0, 1] == ret[0, 1]  # comprado no que sobe: não para
+    r, f, hit = st.pick(0, np.array([0.1, -0.1, 0.0]), ret[0], fund[0])
+    assert hit.tolist() == [True, True, False] and r[0] == st.ret_long[0, 0]
+
+
+def test_run_portfolio_charges_stop_exit_and_never_improves_a_losing_stop_for_free():
+    from neural_finance.backtest.portfolio import iter_portfolio
+    from neural_finance.features.cross_section import forward_stops
+
+    p = make_panel(n_t=1200, n_s=6, seed=3)
+    rows = np.arange(800, 1180, 8)
+    mask = eligible(p, rows, 6, 50)
+    score = cross_rank(compute_features(p)["mom_24h"][rows], mask)
+    ret, fund = forward_returns(p, rows, 8)
+    args = (p.hours[rows], score, mask, ret, fund, 1, 0.0007)
+    plain = list(iter_portfolio(*args))
+    stopped = list(iter_portfolio(*args, stops=forward_stops(p, rows, 8, 0.01)))
+    n_stop = sum(s.stopped for s in stopped)
+    assert n_stop > 0
+    extra = sum(b.cost - a.cost for a, b in zip(plain, stopped, strict=True))
+    assert extra > 0  # cada saída antecipada paga custo

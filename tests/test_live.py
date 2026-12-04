@@ -10,10 +10,12 @@ import pytest
 
 from neural_finance.backtest.portfolio import State, iter_portfolio
 from neural_finance.features.cross_section import (
+    cap_extremes,
     compute_features,
     cross_rank,
     eligible,
     forward_returns,
+    forward_stops,
 )
 from neural_finance.journal.store import Decision, Fetch, Holding, Journal
 from neural_finance.live.carteira import (
@@ -60,18 +62,20 @@ def live_view(p: Panel, now_row: int) -> Panel:
     return Panel(p.hours[s], p.symbols, p.open[s], close, qv, tbq, p.funding[s])
 
 
-def make_cfg(tmp_path: Path) -> SignalsConfig:
+def make_cfg(tmp_path: Path, extra: dict | None = None, **top) -> SignalsConfig:
+    extra = extra or {}
     return SignalsConfig(
         universe_top=8, min_history_days=3, k=2, k_exit=4, rebalance_hour=1, target_vol=0.2,
         vol_window_days=12, prior_vol=0.6, cost_per_side=0.0007,
         strategies={
-            "fund8": {"feature": "funding_24h", "sign": -1, "horizon_h": 8},
-            "mom24": {"feature": "mom_24h", "sign": 1, "horizon_h": 24},
+            "fund8": {"feature": "funding_24h", "sign": -1, "horizon_h": 8, **extra},
+            "mom24": {"feature": "mom_24h", "sign": 1, "horizon_h": 24, **extra},
         },
         allocation={"fund8": 0.5, "mom24": 0.5}, capital_usdt=1000, prefilter_top=80,
         panel_days=40, run_delay_minutes=2, late_warning_minutes=60,
         journal=tmp_path / "j.duckdb",
         reference={"fund8": {"mean": 0, "sd": 0.01}, "mom24": {"mean": 0, "sd": 0.01}},
+        **top,
     )  # fmt: skip
 
 
@@ -82,12 +86,16 @@ def reference_steps(p: Panel, cfg: SignalsConfig, name: str) -> dict:
     ep = p.hours.astype("datetime64[h]").astype("int64")
     slots = np.flatnonzero((ep - cfg.rebalance_hour) % s.horizon_h == 0)
     slots = slots[(slots >= min_h) & (slots + s.horizon_h < len(p.hours))]
-    mask = eligible(p, slots, cfg.universe_top, min_h)
-    score = s.sign * cross_rank(compute_features(p)[s.feature][slots], mask)
+    mask = eligible(p, slots, cfg.universe_top, min_h, cfg.min_liquidity_usd)
+    value = compute_features(p)[s.feature][slots]
+    mask = cap_extremes(value, mask, s.value_cap)
+    score = s.sign * cross_rank(value, mask)
     ret, fund = forward_returns(p, slots, s.horizon_h)
+    stops = forward_stops(p, slots, s.horizon_h, s.stop_loss) if s.stop_loss else None
     steps = iter_portfolio(
         p.hours[slots], score, mask, ret, fund, cfg.k, cfg.cost_per_side, cfg.k_exit,
         cfg.target_vol, cfg.periods_per_year(name), cfg.vol_window(name), cfg.prior_vol,
+        stops=stops,
     )  # fmt: skip
     return {st.ts.astype("datetime64[ms]").astype(datetime): st for st in steps}
 
@@ -113,9 +121,14 @@ def weights(journal: Journal, name: str, ts: datetime, p: Panel, attr: str) -> n
     return v
 
 
+ADJUSTED = {"stop_loss": 0.02, "value_cap": 0.0006}  # ajustes ligados, bem apertados
+
+
 @pytest.mark.parametrize("skip", [range(0), range(1200, 1260)], ids=["sem-buraco", "com-buraco"])
-def test_live_decisions_match_backtest(tmp_path, skip):
-    p, cfg = make_panel(), make_cfg(tmp_path)
+@pytest.mark.parametrize("adjust", [False, True], ids=["como-antes", "stop-e-teto"])
+def test_live_decisions_match_backtest(tmp_path, skip, adjust):
+    p = make_panel()
+    cfg = make_cfg(tmp_path, ADJUSTED, min_liquidity_usd=1.0) if adjust else make_cfg(tmp_path)
     with Journal.open(cfg.journal) as journal:
         simulate(p, cfg, journal, skip)
         for name in cfg.strategies:
@@ -138,14 +151,17 @@ def test_live_decisions_match_backtest(tmp_path, skip):
                     weights(journal, name, ts, p, "weight"), st.weights, atol=1e-15
                 )
             closed = journal.con.execute(
-                "SELECT ts, gross, funding, unscaled FROM outcomes WHERE strategy = ?", [name]
+                "SELECT ts, gross, funding, unscaled, cost FROM outcomes WHERE strategy = ?",
+                [name],
             ).fetchall()
             assert len(closed) == len(decided) - 1  # a última ainda está em aberto
-            for ts, gross, funding, unscaled in closed:
+            for ts, gross, funding, unscaled, cost in closed:
                 st = ref[ts]
-                assert (gross, funding, unscaled) == pytest.approx(
-                    (st.gross, st.funding, st.unscaled), abs=1e-15
+                assert (gross, funding, unscaled, cost) == pytest.approx(
+                    (st.gross, st.funding, st.unscaled, st.cost), abs=1e-15
                 )
+            if adjust:  # o teste só vale se o stop parou posições (e cobrou a saída)
+                assert sum(r.stopped for r in ref.values()) > 0, name
 
 
 def test_existing_decision_is_not_redone(tmp_path):

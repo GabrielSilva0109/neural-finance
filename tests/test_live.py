@@ -69,7 +69,8 @@ def make_cfg(tmp_path: Path, extra: dict | None = None, **top) -> SignalsConfig:
         vol_window_days=12, prior_vol=0.6, cost_per_side=0.0007,
         strategies={
             "fund8": {"feature": "funding_24h", "sign": -1, "horizon_h": 8, **extra},
-            "mom24": {"feature": "mom_24h", "sign": 1, "horizon_h": 24, **extra},
+            "mom24": {"feature": "mom_24h", "sign": 1, "horizon_h": 24,
+                      **{k: v for k, v in extra.items() if k != "value_cap"}},  # fmt: skip
         },
         allocation={"fund8": 0.5, "mom24": 0.5}, capital_usdt=1000, prefilter_top=80,
         panel_days=40, run_delay_minutes=2, late_warning_minutes=60,
@@ -155,10 +156,19 @@ def test_live_decisions_match_backtest(tmp_path, skip, adjust):
                 [name],
             ).fetchall()
             assert len(closed) == len(decided) - 1  # a última ainda está em aberto
+            booked = {
+                ts: (mode, c) for ts, mode, c in journal.con.execute(
+                    "SELECT ts, mode, cost FROM decisions WHERE strategy = ?", [name]
+                ).fetchall()
+            }  # fmt: skip
             for ts, gross, funding, unscaled, cost in closed:
                 st = ref[ts]
+                mode, decision_cost = booked[ts]
+                # o stop só se sabe no fechamento: em papel entra no resultado, não na decisão
+                stop_cost = st.cost - st.turnover * cfg.cost_per_side
+                expected = decision_cost + (stop_cost if mode == "paper" else 0.0)
                 assert (gross, funding, unscaled, cost) == pytest.approx(
-                    (st.gross, st.funding, st.unscaled, st.cost), abs=1e-15
+                    (st.gross, st.funding, st.unscaled, expected), abs=1e-15
                 )
             if adjust:  # o teste só vale se o stop parou posições (e cobrou a saída)
                 assert sum(r.stopped for r in ref.values()) > 0, name

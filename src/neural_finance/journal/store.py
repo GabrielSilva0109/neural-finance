@@ -7,11 +7,16 @@ também é informação). Quando o período termina, o resultado vai para `outco
 mode: 'paper' é sinal ao vivo sem dinheiro; 'replay' é reconstrução com dados passados,
 usada só para aquecer o estado (faixa de tolerância e volatilidade) e nunca entra no
 acompanhamento.
+
+A memória do aprendizado também mora aqui: `asset_results` (o resultado de cada posição
+depois que o período fecha), `cycle_reports` (o que o relatório de fim de ciclo previu) e
+`lessons` (padrões que se repetiram, só valem depois de aprovados por você).
 """
 
 from __future__ import annotations
 
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -60,7 +65,52 @@ CREATE TABLE IF NOT EXISTS outcomes (
     positions INTEGER,
     PRIMARY KEY (strategy, ts)
 );
+CREATE TABLE IF NOT EXISTS asset_results (
+    strategy VARCHAR NOT NULL,
+    ts TIMESTAMP NOT NULL,          -- a decisão a que a posição pertence
+    symbol VARCHAR NOT NULL,
+    side INTEGER NOT NULL,          -- 1 comprado, -1 vendido
+    weight DOUBLE,                  -- peso efetivo, fração do capital da estratégia
+    ref_price DOUBLE,
+    exit_price DOUBLE,
+    ret DOUBLE,                     -- retorno do ativo no período (sem sinal de lado)
+    funding DOUBLE,                 -- funding do ativo no período (quem compra paga se > 0)
+    gross DOUBLE,                   -- contribuição: weight × ret
+    funding_cost DOUBLE,            -- weight × funding
+    PRIMARY KEY (strategy, ts, symbol)
+);
+CREATE TABLE IF NOT EXISTS cycle_reports (
+    strategy VARCHAR NOT NULL,
+    ts TIMESTAMP NOT NULL,          -- a decisão a que o relatório se refere
+    generated_at TIMESTAMP NOT NULL,
+    minutes_left INTEGER,           -- quanto faltava para o período fechar
+    gross DOUBLE,
+    funding DOUBLE,
+    cost DOUBLE,
+    net DOUBLE,                     -- parcial: o preço de saída era o de agora
+    positions INTEGER,
+    PRIMARY KEY (strategy, ts)
+);
+CREATE TABLE IF NOT EXISTS lessons (
+    id VARCHAR PRIMARY KEY,         -- dimensão:chave:direção
+    rule VARCHAR NOT NULL,
+    dimension VARCHAR NOT NULL,
+    key VARCHAR NOT NULL,
+    direction INTEGER NOT NULL,     -- 1 ganha, -1 perde
+    n INTEGER,
+    mean DOUBLE,
+    t_stat DOUBLE,
+    p_adj DOUBLE,                   -- p-valor com correção para muitas comparações
+    weeks INTEGER,
+    status VARCHAR NOT NULL,        -- candidata | ativa | recusada | vencida
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    valid_until TIMESTAMP NOT NULL
+);
 """
+
+
+TABLES = ("decisions", "positions", "outcomes", "asset_results", "cycle_reports", "lessons")
 
 
 @dataclass(frozen=True)
@@ -83,6 +133,11 @@ class Holding:
     weight: float
     ref_price: float
 
+
+LESSON_COLUMNS = (
+    "id", "rule", "dimension", "key", "direction", "n", "mean", "t_stat", "p_adj", "weeks",
+    "status", "created_at", "updated_at", "valid_until",
+)  # fmt: skip
 
 T = TypeVar("T")
 
@@ -118,8 +173,16 @@ class Journal:
         if path.exists():
             attach = f"ATTACH '{path.as_posix()}' AS src (READ_ONLY)"
             _when_free(lambda: journal.con.execute(attach), wait_s)
-            for table in ("decisions", "positions", "outcomes"):
-                journal.con.execute(f"INSERT INTO {table} SELECT * FROM src.{table}")
+            # um diário criado antes de uma tabela existir não a tem: só copia o que há
+            there = {
+                r[0]
+                for r in journal.con.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_catalog = 'src'"
+                ).fetchall()
+            }
+            for table in TABLES:
+                if table in there:
+                    journal.con.execute(f"INSERT INTO {table} SELECT * FROM src.{table}")
             journal.con.execute("DETACH src")
         return journal
 
@@ -143,6 +206,14 @@ class Journal:
         where = "WHERE strategy = ? AND ts < ?" + (" AND mode = ?" if mode else "")
         params = [strategy, before, *([mode] if mode else [])]
         return self._one(where + " ORDER BY ts DESC LIMIT 1", params)
+
+    def _frame(self, sql: str, params: list | None = None) -> pl.DataFrame:
+        """Consulta como DataFrame (o duckdb 2.x não tem mais `.pl()`; passa pelo Arrow)."""
+        # execute() encerra o resultado que um fetchone() anterior deixou aberto; sql() não
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # "extra cópia": irrelevante aqui
+            table = self.con.execute(sql, params or []).to_arrow_table()
+        return pl.from_arrow(table)  # type: ignore[return-value]
 
     def _one(self, where: str, params: list) -> Decision | None:
         row = self.con.execute(
@@ -198,16 +269,16 @@ class Journal:
         return {r[0] for r in rows}
 
     def outcomes(self, mode: str = "paper") -> pl.DataFrame:
-        return self.con.execute(
+        return self._frame(
             """SELECT o.*, d.exposure, d.created_at FROM outcomes o
                JOIN decisions d USING (strategy, ts)
                WHERE d.mode = ? ORDER BY o.strategy, o.ts""",
             [mode],
-        ).pl()
+        )
 
     def decisions(self, mode: str = "paper") -> pl.DataFrame:
         q = "SELECT * FROM decisions WHERE mode = ? ORDER BY strategy, ts"
-        return self.con.execute(q, [mode]).pl()
+        return self._frame(q, [mode])
 
     # escrita
 
@@ -259,8 +330,77 @@ class Journal:
 
     def delete_from(self, strategy: str, ts: datetime) -> None:
         """Apaga as decisões de `strategy` a partir de `ts` (para refazer)."""
-        for table in ("outcomes", "positions", "decisions"):
+        for table in ("outcomes", "asset_results", "cycle_reports", "positions", "decisions"):
             self.con.execute(f"DELETE FROM {table} WHERE strategy = ? AND ts >= ?", [strategy, ts])
+
+    # memória do aprendizado
+
+    def unrecorded_periods(self) -> pl.DataFrame:
+        """Períodos 'paper' já fechados cujo resultado por ativo ainda não foi gravado."""
+        return self._frame(
+            """SELECT d.strategy, d.ts, d.horizon_h, o.gross, o.funding FROM decisions d
+               JOIN outcomes o USING (strategy, ts)
+               WHERE d.mode = 'paper' AND o.gross IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM asset_results a WHERE a.strategy = d.strategy AND a.ts = d.ts)
+               AND EXISTS (SELECT 1 FROM positions p WHERE p.strategy = d.strategy
+                           AND p.ts = d.ts AND p.weight != 0)
+               ORDER BY d.ts, d.strategy"""
+        )
+
+    def write_asset_results(self, rows: list[tuple]) -> None:
+        """(strategy, ts, symbol, side, weight, ref_price, exit_price, ret, funding, gross,
+        funding_cost) por linha."""
+        if rows:
+            self.con.executemany(
+                "INSERT OR REPLACE INTO asset_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+
+    def asset_results(self) -> pl.DataFrame:
+        return self._frame(
+            """SELECT a.*, d.exposure, d.horizon_h FROM asset_results a
+               JOIN decisions d USING (strategy, ts) WHERE d.mode = 'paper'
+               ORDER BY a.ts, a.strategy, a.symbol"""
+        )
+
+    def write_cycle_report(
+        self, strategy: str, ts: datetime, generated_at: datetime, minutes_left: int,
+        gross: float | None, funding: float | None, cost: float, net: float | None,
+        positions: int,
+    ) -> None:  # fmt: skip
+        self.con.execute(
+            "INSERT OR REPLACE INTO cycle_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [strategy, ts, generated_at, minutes_left, gross, funding, cost, net, positions],
+        )
+
+    def reconciled_reports(self, strategy: str, limit: int = 1) -> pl.DataFrame:
+        """Relatórios de fim de ciclo cujo período já fechou: o previsto e o oficial."""
+        return self._frame(
+            """SELECT r.ts, r.minutes_left, r.net AS predicted, o.net AS final
+               FROM cycle_reports r JOIN outcomes o USING (strategy, ts)
+               WHERE r.strategy = ? AND r.net IS NOT NULL AND o.net IS NOT NULL
+               ORDER BY r.ts DESC LIMIT ?""",
+            [strategy, limit],
+        )
+
+    def lessons(self, status: str | None = None) -> pl.DataFrame:
+        where, params = ("WHERE status = ?", [status]) if status else ("", [])
+        return self._frame(f"SELECT * FROM lessons {where} ORDER BY created_at, id", params)
+
+    def upsert_lesson(self, row: dict) -> None:
+        self.con.execute(
+            "INSERT OR REPLACE INTO lessons VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [row[c] for c in LESSON_COLUMNS],
+        )
+
+    def set_lesson_status(self, lesson_id: str, status: str, now: datetime) -> bool:
+        found = self.con.execute("SELECT 1 FROM lessons WHERE id = ?", [lesson_id]).fetchone()
+        if found:
+            self.con.execute(
+                "UPDATE lessons SET status = ?, updated_at = ? WHERE id = ?",
+                [status, now, lesson_id],
+            )
+        return found is not None
 
     def transaction(self) -> _Transaction:
         return _Transaction(self.con)

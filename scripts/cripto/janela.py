@@ -56,6 +56,14 @@ from neural_finance.live.carteira import (
     slot_at,
 )
 from neural_finance.live.orders import OrderLine, plan_orders
+from neural_finance.live.relatorio import (
+    Cycle,
+    band,
+    build_cycle,
+    coin_totals,
+    headline,
+    verdict_key,
+)
 from neural_finance.venues.binance.config import CryptoConfig, load_crypto_config
 from neural_finance.venues.binance.live import (
     HOUR_MS,
@@ -79,6 +87,8 @@ PAGE = Path(__file__).with_name("janela.html")
 TITLE = "Carteira cripto | neural-finance"  # começo do <title> da página: acha a janela
 PORT = 8765  # fixa: o Edge guarda tamanho, posição e tema da janela por endereço
 MARKET_TTL_S = 600  # regras de ordem e lista de pares: recarrega a cada 10 min
+REPORT_TTL_S = 60  # o relatório baixa o painel de preços: no máximo uma vez por minuto
+HISTORY_CYCLES = 24  # ciclos fechados no gráfico de cada estratégia
 DECISION_TTL_S = 60  # o diário é relido a cada minuto; preços e conta, a cada atualização
 IDLE_EXIT_S = 45  # sem sinal da janela por esse tempo: ela foi fechada (ou travou)
 CLOSE_GRACE_S = 12  # depois do aviso de fechar; maior que o ping (10 s), para um F5 não derrubar
@@ -144,6 +154,7 @@ class Worker:
         self._markets: dict[str, tuple[float, Market]] = {}
         self._decided: tuple[float, list[Run], dict[str, datetime], list[str]] | None = None
         self._intervals: tuple[float, dict[str, int]] | None = None
+        self._report: tuple[float, dict[str, Any]] | None = None
         self._synced = False
 
     def market(self, rest: Rest) -> Market:
@@ -238,6 +249,26 @@ class Worker:
                              specs=specs, notes=notes)  # fmt: skip
         return self.last
 
+    # o relatório do ciclo (só leitura: quem grava na memória é a tarefa agendada)
+
+    def report(self, force: bool = False) -> dict[str, Any]:
+        cached = self._report
+        if cached and not force and time.monotonic() - cached[0] < REPORT_TTL_S:
+            return cached[1]
+        capital = self.capital or (self.last.capital if self.last else None)
+        try:
+            with Journal.open(resolve(self.cfg.journal), wait_s=5) as journal:
+                now_ms = server_time_ms(self.rest)
+                cycle = build_cycle(journal, self.cfg, self.rest, now_ms, write=False)
+                body = report_view(journal, self.cfg, cycle, capital or self.cfg.capital_usdt)
+        except duckdb.IOException as exc:
+            if cached:  # mostra a última leitura em vez de uma tela de erro
+                notes = [*cached[1]["avisos"], "diário em uso pela tarefa agendada: última leitura"]
+                return {**cached[1], "avisos": notes}
+            raise LookupError("o diário está em uso pela tarefa agendada; tente de novo") from exc
+        self._report = (time.monotonic(), body)
+        return body
+
     # o detalhe de uma moeda
 
     def detail(self, symbol: str) -> dict[str, Any]:
@@ -316,7 +347,11 @@ def line_view(x: OrderLine, snap: Snapshot) -> dict[str, Any]:
 
 
 def waiting_view(snap: Snapshot) -> list[dict[str, Any]]:
-    return [{"nome": name(n), "comeca": epoch_ms(t)} for n, t in snap.waiting.items()]
+    return waiting_view_of(snap.waiting)
+
+
+def waiting_view_of(waiting: dict[str, datetime]) -> list[dict[str, Any]]:
+    return [{"nome": name(n), "comeca": epoch_ms(t)} for n, t in waiting.items()]
 
 
 def reason_view(r: Reason, cfg: SignalsConfig, snap: Snapshot) -> dict[str, Any]:
@@ -371,6 +406,97 @@ def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
         "linhas": lines,
         "anulados": sorted(snap.cancelled),
         "avisos": snap.notes,
+    }  # fmt: skip
+
+
+def coin_view(x: Any) -> dict[str, Any]:
+    return {"ativo": x.symbol, "moeda": base_asset(x.symbol), "lado": x.side,
+            "liquido": finite(x.net)}  # fmt: skip
+
+
+def strategy_report(rep: Any, cfg: SignalsConfig, capital: float, mine: Any) -> dict[str, Any]:
+    """Uma estratégia na tela: o ciclo em aberto, o veredito e o acumulado em papel."""
+    share, ref = cfg.allocation.get(rep.strategy, 0.0), cfg.reference[rep.strategy]
+    closed = mine["net"].drop_nulls().to_list()
+    total = sum(closed) + rep.net
+    expected, half, status = band(total, len(closed) + 1, ref)
+    key, z = verdict_key(rep.net, ref)
+    ranked = sorted(rep.measured, key=lambda x: x.net)
+    return {
+        "chave": rep.strategy, "nome": name(rep.strategy), "decisao": epoch_ms(rep.ts),
+        "fecha": epoch_ms(rep.end_ts), "liquido": finite(rep.net), "bruto": finite(rep.gross),
+        "funding": finite(-rep.funding), "custo": finite(-rep.cost),
+        "usdt": finite(rep.net * share * capital), "capital": share * capital,
+        "acertos": rep.hits, "n": len(rep.measured), "compras": finite(rep.side_net(1)),
+        "vendas": finite(rep.side_net(-1)), "exposicao": finite(rep.exposure),
+        "entraram": rep.entered, "sairam": rep.exited, "media": ref.mean, "dp": ref.sd,
+        "veredito": key, "z": finite(z),
+        "acumulado": {"n": len(closed) + 1, "total": finite(total), "min": finite(expected - half),
+                      "max": finite(expected + half), "situacao": status},
+        "melhores": [coin_view(x) for x in ranked[::-1][:3] if x.net > 0],
+        "piores": [coin_view(x) for x in ranked[:3] if x.net < 0],
+        "avisos": rep.warnings,
+    }  # fmt: skip
+
+
+def report_view(
+    journal: Journal, cfg: SignalsConfig, cycle: Cycle, capital: float
+) -> dict[str, Any]:
+    """O resumo da tela de relatório: tudo já em número, a página só desenha."""
+    paper = journal.outcomes("paper")
+    order = {n: i for i, n in enumerate(cfg.strategies)}
+    strategies, history = [], {}
+    hits = positions = 0
+    buys = sells = net_total = 0.0
+    for rep in sorted(cycle.reports, key=lambda r: order[r.strategy]):
+        share = cfg.allocation.get(rep.strategy, 0.0)
+        mine = paper.filter(paper["strategy"] == rep.strategy)
+        strategies.append(strategy_report(rep, cfg, capital, mine))
+        recent = mine.sort("ts").tail(HISTORY_CYCLES)
+        history[rep.strategy] = [{"ts": epoch_ms(t), "liquido": finite(n)}
+                                 for t, n in zip(recent["ts"], recent["net"], strict=True)
+                                 if n is not None]  # fmt: skip
+        hits, positions = hits + rep.hits, positions + len(rep.measured)
+        buys += rep.side_net(1) * share
+        sells += rep.side_net(-1) * share
+        net_total += rep.net * share
+
+    coins = coin_totals(cycle.reports, cfg.allocation)
+
+    def coin_row(c: dict[str, Any]) -> dict[str, Any]:
+        return {"ativo": c["symbol"], "moeda": base_asset(c["symbol"]),
+                "usdt": finite(c["net"] * capital),
+                "partes": [{"nome": name(k), "lado": side, "usdt": finite(v * capital)}
+                           for k, (side, v) in c["parts"].items()]}  # fmt: skip
+
+    assets = journal.asset_results()
+    fastest = min(s.horizon_h for s in cfg.strategies.values())
+    start = slot_at(cycle.now, fastest, cfg.rebalance_hour)
+    nxt = min(slot_at(cycle.now, s.horizon_h, cfg.rebalance_hour) + timedelta(hours=s.horizon_h)
+              for s in cfg.strategies.values())  # fmt: skip
+    return {
+        "agora": epoch_ms(cycle.now), "inicio_periodo": epoch_ms(start), "proximo": epoch_ms(nxt),
+        "capital": capital,
+        "frase": headline(cycle.reports, cfg.allocation, capital,
+                          {n: name(n) for n in cfg.strategies}),
+        "total": {"liquido": finite(net_total), "usdt": finite(net_total * capital),
+                  "acertos": hits, "n": positions, "compras_usdt": finite(buys * capital),
+                  "vendas_usdt": finite(sells * capital)},  # fmt: skip
+        "estrategias": strategies,
+        "ajudaram": [coin_row(c) for c in coins[::-1][:3] if c["net"] > 0],
+        "atrapalharam": [coin_row(c) for c in coins[:3] if c["net"] < 0],
+        "historico": history,
+        "aguardando": waiting_view_of(cycle.waiting),
+        "sem_periodo": [name(n) for n in cycle.stale],
+        "memoria": {
+            "periodos": assets.select("strategy", "ts").unique().height if assets.height else 0,
+            "minimo": 30,
+            "licoes": [{"id": r["id"], "regra": r["rule"], "estado": r["status"], "n": r["n"],
+                        "semanas": r["weeks"], "valida": epoch_ms(r["valid_until"])}
+                       for r in journal.lessons().iter_rows(named=True)
+                       if r["status"] in ("candidata", "ativa")],
+        },
+        "avisos": cycle.warnings,
     }  # fmt: skip
 
 
@@ -451,6 +577,8 @@ class Handler(BaseHTTPRequestHandler):
             symbol = query.get("s", [""])[0]
             body = (self.server.call(worker.detail, symbol) if SYMBOL.match(symbol)
                     else {"erro": "ativo inválido"})  # fmt: skip
+        elif url.path == "/api/relatorio":
+            body = self.server.call(worker.report, query.get("f", ["0"])[0] == "1")
         elif url.path == "/api/topo":
             on = query.get("on", ["1"])[0] == "1"
             body = {"topo": on, "ok": keep_on_top(on)}

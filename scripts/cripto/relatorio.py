@@ -18,7 +18,7 @@ import time
 from datetime import UTC, datetime
 
 from neural_finance.config import git_version, resolve
-from neural_finance.journal.store import Journal
+from neural_finance.journal.store import MEMORY_MODES, Journal
 from neural_finance.live.carteira import load_signals_config
 from neural_finance.live.relatorio import (
     brt,
@@ -64,7 +64,8 @@ def main() -> None:
 
         scan = changes = None
         if not args.sem_licoes:
-            scan = mine_lessons(observations(journal.asset_results(), journal.outcomes("paper")))
+            memory = journal.asset_results(), journal.outcomes(MEMORY_MODES)
+            scan = mine_lessons(observations(*memory))
             changes = update_lessons(journal, scan, now)
 
         paper = journal.outcomes("paper")

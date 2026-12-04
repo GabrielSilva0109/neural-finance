@@ -149,6 +149,7 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .aviso.erro { border-color: color-mix(in srgb, var(--venda) 40%, var(--borda)); background: var(--venda-fundo); }
 .aviso.erro > .icone { color: var(--venda-texto); }
 .aviso strong { display: block; font-weight: 600; }
+.antiga { padding: 24px; }
 .aviso p { margin: 2px 0 0; color: var(--texto-2); font-size: 13px; }
 .aviso code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--superficie-3); }
 
@@ -374,6 +375,27 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .det-acao-qtd strong { font-size: 26px; color: var(--texto); font-weight: 650; letter-spacing: -.02em; }
 .det-acao-sub { margin: 0; font-size: 13px; color: var(--texto-2); }
 .det-secao { display: grid; gap: 10px; }
+/* o resumo do trade, no topo do detalhe */
+.trade { display: grid; gap: 14px; padding: 16px; border-radius: var(--raio); border: 1px solid var(--borda); background: var(--superficie-2); min-width: 0; }
+.trade-cabeca { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.trade-mov { font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+.trade-usdt { font-size: 14px; color: var(--texto-2); font-weight: 600; margin-left: auto; }
+.trade-rolagem { overflow-x: auto; }
+.trade-tabela { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.trade-tabela th { text-align: left; font-weight: 500; color: var(--texto-3); padding: 0 10px 4px 0; white-space: nowrap; }
+.trade-tabela td { padding: 6px 10px 6px 0; border-top: 1px solid var(--borda); white-space: nowrap; }
+.det-preco-mini { border-radius: 6px; padding: 0 4px; margin: 0 -4px; transition: background 900ms ease; }
+.det-preco-mini.sobe { background: var(--compra-fundo); color: inherit; transition: none; }
+.det-preco-mini.desce { background: var(--venda-fundo); color: inherit; transition: none; }
+/* o resto do detalhe: fechado, um clique abre */
+.det-mais { border: 1px solid var(--borda); border-radius: var(--raio); }
+.det-mais > summary { cursor: pointer; list-style: none; padding: 12px 14px; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; border-radius: var(--raio); }
+.det-mais > summary::-webkit-details-marker { display: none; }
+.det-mais > summary .icone { color: var(--texto-3); transition: transform var(--dur) var(--curva-saida); }
+.det-mais[open] > summary .seta-abre { transform: rotate(90deg); }
+.det-mais > summary:focus-visible { box-shadow: var(--anel); }
+.det-mais > .det-secao { padding: 0 14px 14px; }
+@media (hover: hover) { .det-mais > summary:hover { background: var(--superficie-2); } }
 .det-secao > h3 { font-size: 12px; font-weight: 650; color: var(--texto-3); text-transform: uppercase; letter-spacing: .06em; }
 .det-cartao { background: var(--superficie-2); border: 1px solid var(--borda); border-radius: var(--raio); padding: 14px 16px; display: grid; gap: 12px; min-width: 0; }
 .det-cartao.destaque { border-color: color-mix(in srgb, var(--marca-forte) 35%, var(--borda)); }
@@ -518,6 +540,45 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .rel-licao { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: var(--superficie-2); border: 1px solid var(--borda); }
 .rel-licao p { margin: 0; font-size: 14px; }
 .rel-licao small { color: var(--texto-3); font-size: 12px; }
+.rel-mais > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--texto-2); border-radius: 8px; padding: 4px 6px; margin: -4px -6px; }
+.rel-mais > summary::-webkit-details-marker { display: none; }
+.rel-mais > summary .icone { color: var(--texto-3); transition: transform var(--dur) var(--curva-saida); }
+.rel-mais[open] > summary .seta-abre { transform: rotate(90deg); }
+.rel-mais > summary:focus-visible { box-shadow: var(--anel); }
+@media (hover: hover) { .rel-mais > summary:hover { color: var(--texto); } }
+.rel-mais-corpo { display: grid; gap: 14px; margin-top: 12px; }
+.rel-aviso { margin: 0; font-size: 12.5px; }
+.rel-mem-acoes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* ---------- memória ---------- */
+.mem-palco { position: relative; height: clamp(320px, 58vh, 600px); margin: 0 12px; border-radius: var(--raio); overflow: hidden; touch-action: none;
+  background: radial-gradient(ellipse at 50% 45%, var(--superficie-2), var(--superficie) 72%); }
+.mem-palco canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.mem-palco canvas.arrastando { cursor: grabbing; }
+.mem-palco canvas:focus-visible { outline: none; box-shadow: inset var(--anel); border-radius: var(--raio); }
+.mem-vazio { position: absolute; inset: auto 16px 16px 16px; margin: 0; text-align: center; color: var(--texto-2); font-size: 13px; pointer-events: none; }
+.mem-legenda { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 12px 20px 18px; font-size: 12px; color: var(--texto-2); }
+.mem-legenda span { display: inline-flex; align-items: center; gap: 7px; }
+.mem-chave { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.mem-chave.estrategia { background: var(--serie); }
+.mem-chave.tamanho { width: 18px; background: none; border-radius: 0; height: 12px;
+  background-image: radial-gradient(circle at 3px 8px, var(--texto-3) 2.5px, transparent 3px), radial-gradient(circle at 12px 6px, var(--texto-3) 5.5px, transparent 6px); }
+.mem-chave.escala { width: 54px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, var(--venda), var(--texto-3), var(--compra)); }
+.mem-chave.anel { background: none; border: 2px solid var(--texto-3); border-right-color: transparent; }
+.mem-chave.licao { background: var(--marca); box-shadow: 0 0 0 3px color-mix(in srgb, var(--marca) 35%, transparent); }
+.mem-lista { list-style: none; margin: 0; padding: 0 20px; display: grid; gap: 2px; }
+.mem-item { display: grid; grid-template-columns: 12px minmax(0, 1fr) minmax(60px, 120px) auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--borda); }
+.mem-item:first-child { border-top: 0; }
+.mem-item b { font-weight: 600; font-size: 13.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-item small { display: block; color: var(--texto-3); font-size: 12px; }
+.mem-item .num { font-size: 13px; font-weight: 600; white-space: nowrap; text-align: right; }
+.mem-item.licao b::after { content: ' · lição'; color: var(--marca-forte); }
+.mem-barra { height: 6px; border-radius: 999px; background: var(--superficie-3); overflow: hidden; }
+.mem-barra > span { display: block; height: 100%; border-radius: inherit; background: var(--texto-3); }
+.mem-barra.cheia > span { background: var(--serie); }
+.mem-mais { padding: 6px 20px 18px; }
+.mem-mais > summary { cursor: pointer; font-size: 13px; color: var(--texto-2); font-weight: 600; }
+@media (max-width: 560px) { .mem-item { grid-template-columns: 12px minmax(0, 1fr) auto; } .mem-item .mem-barra { display: none; } }
 .pilula.candidata { background: var(--ajuste-fundo); color: var(--ajuste-texto); }
 .pilula.ativa { background: var(--compra-fundo); color: var(--compra-texto); }
 @media (max-width: 560px) {
@@ -557,6 +618,7 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
   <div class="abas" role="tablist" aria-label="Telas">
     <button class="aba" id="aba-carteira" type="button" role="tab" data-aba="carteira" aria-selected="true">Carteira</button>
     <button class="aba" id="aba-relatorio" type="button" role="tab" data-aba="relatorio" aria-selected="false">Relatório</button>
+    <button class="aba" id="aba-memoria" type="button" role="tab" data-aba="memoria" aria-selected="false">Memória</button>
   </div>
 
   <div class="vista" id="vista-carteira">
@@ -678,10 +740,42 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
           <li><b>Dentro do esperado</b> compara o ciclo com o que o backtest previa: média e desvio por ciclo. Um ciclo ruim isolado é normal; o que preocupa é ficar <b>abaixo da faixa</b> por muito tempo.</li>
           <li><b>Acertou 3 de 10</b> conta as posições que deram lucro depois do funding. Em dinheiro, a carteira soma as estratégias: se uma compra o que a outra vende, os ganhos e perdas dessa moeda se cancelam.</li>
           <li>Os valores em USDT usam o capital da aba Carteira (patrimônio do demo, ou o do config).</li>
-          <li>Uma lição da memória só aparece depois de muitos ciclos. Nada muda sozinho: você aprova com <code>cripto licoes</code> e, mesmo aprovada, ela é só um alerta.</li>
+          <li>Uma lição da memória precisa de 10 ciclos do mesmo grupo, em 3 dias ou mais, e de passar num teste estatístico. Nada muda sozinho: você aprova com <code>cripto licoes</code> e, mesmo aprovada, ela é só um alerta.</li>
         </ol>
       </details>
     </div>
+  </div>
+
+  <div class="vista" id="vista-memoria" role="tabpanel" aria-labelledby="aba-memoria" hidden>
+    <div class="barra-aba"><div class="rel-quando" id="mem-quando">Carregando…</div></div>
+    <div class="avisos" id="mem-erro" role="alert"></div>
+    <section class="resumo" id="mem-kpis" aria-label="A memória em números"></section>
+    <section class="card" aria-labelledby="mem-titulo">
+      <div class="card-cabeca"><h2 id="mem-titulo">Mapa da memória</h2><p class="card-sub">Arraste para girar · role para aproximar · passe o mouse num ponto</p></div>
+      <div class="mem-palco"><canvas id="mem-canvas" tabindex="0" role="img" aria-label="Mapa da memória"></canvas><p class="mem-vazio" id="mem-vazio" hidden></p></div>
+      <div class="mem-legenda" aria-hidden="true">
+        <span><i class="mem-chave estrategia"></i>estratégia</span>
+        <span><i class="mem-chave tamanho"></i>tamanho: ciclos guardados</span>
+        <span><i class="mem-chave escala"></i>cor: perde · sem sinal · ganha</span>
+        <span><i class="mem-chave anel"></i>anel: caminho até o teste</span>
+        <span><i class="mem-chave licao"></i>lição</span>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="mem-lista-titulo">
+      <div class="card-cabeca"><h2 id="mem-lista-titulo">Em observação</h2><p class="card-sub" id="mem-lista-sub"></p></div>
+      <div id="mem-lista"></div>
+    </section>
+    <details class="card como-ler">
+      <summary><span class="icone seta-abre" data-icone="seta"></span>Como ler a memória</summary>
+      <ol>
+        <li>A memória guarda o resultado de cada moeda em cada ciclo fechado. Quem grava é a tarefa do relatório (05:30, 13:30 e 21:30): por isso o mapa cresce a cada ciclo de 8 h, não a cada atualização.</li>
+        <li>Entram os ciclos em <b>papel</b> (decididos na hora) e os <b>reconstruídos</b> (os que ficaram para trás, refeitos depois com o mesmo código e os mesmos dados). O acompanhamento contra o backtest continua só com o papel.</li>
+        <li>Cada <b>ponto</b> é um grupo que a memória testa: o lado de uma estratégia (compras ou vendas), um horário de rebalanceamento ou uma moeda. As <b>ligações</b> saem das estratégias; as das moedas engrossam com mais ciclos.</li>
+        <li>A <b>cor</b> mostra a força da evidência, não só o sinal: cinza é ruído; verde ou vermelho forte é um grupo que ganha ou perde com consistência.</li>
+        <li>O <b>anel</b> enche até o grupo ter 10 ciclos em 3 dias. Aí ele é testado (teste t com correção para muitas comparações). Se passar, vira <b>lição candidata</b> e o ponto acende.</li>
+        <li>Ainda não há rede neural em cripto: as decisões são as regras da carteira. O mapa é o que o sistema observou de fato, ciclo a ciclo. Uma lição, mesmo aprovada, é só um alerta: não muda a decisão.</li>
+      </ol>
+    </details>
   </div>
 </main>
 
@@ -804,8 +898,21 @@ const agora = () => Date.now() + st.desvio;
 async function api(caminho, extra = {}) {
   const q = new URLSearchParams({t: TOKEN, ...extra});
   const r = await fetch(`/api/${caminho}?${q}`, {cache: 'no-store'});
+  if (r.status === 403) janelaAntiga();
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
+}
+// O servidor recusou o código desta janela: ela é de uma execução anterior e já há uma
+// nova aberta (depois de reiniciar, o Windows reabre a janela com o código antigo).
+let antiga = false;
+function janelaAntiga() {
+  if (antiga) return;
+  antiga = true; st.rodando = false; st.geracao++;
+  window.close();
+  // se o navegador não deixar fechar, avisa e para de consultar
+  document.body.replaceChildren(h('main', {class: 'antiga'}, h('div', {class: 'aviso'}, icone('alerta'),
+    h('div', {}, h('strong', {}, 'Esta janela é de antes'),
+      h('p', {}, 'A carteira já está aberta em outra janela, com os dados de agora. Pode fechar esta.')))));
 }
 
 // ---------- ciclo ----------
@@ -822,7 +929,10 @@ async function ciclo(g) {
   } catch (e) {
     if (g !== st.geracao) return;
     st.erro = `a janela perdeu o contato com o servidor local (${e.message})`;
+    if (e instanceof TypeError) st.erro += '. Se o programa fechou (o computador reiniciou, por exemplo), '
+      + 'abra a janela de novo: esta se fecha sozinha';
   }
+  if (antiga) return;
   renderErro(); renderStatus();
   if (st.rodando && g === st.geracao) setTimeout(() => ciclo(g), ATUALIZA_MS);
 }
@@ -1315,8 +1425,9 @@ function pilulaLado(lado) {
 
 function renderDetalhe(d) {
   const corpo = $('detalhe-corpo');
-  const secoes = [secaoTopo(d), secaoPorque(d), secaoEntradaSaida(d), secaoFunding(d), secaoEsperar(d)];
-  if (d.avisos.length) secoes.push(secao('Avisos', ...d.avisos.map((a) => h('p', {class: 'texto apagado'}, a))));
+  const mais = [secaoPorque(d), secaoReferencias(d), secaoFunding(d), secaoEsperar(d)];
+  if (d.avisos.length) mais.push(secao('Avisos', ...d.avisos.map((a) => h('p', {class: 'texto apagado'}, a))));
+  const secoes = [secaoTopo(d), h('section', {class: 'det-secao'}, cartaoGraficoPreco(d)), ...mais.map(recolhe)];
   secoes.forEach((s, i) => {
     s.classList.add('entra'); s.style.setProperty('--i', i);
     s.addEventListener('animationend', () => s.classList.remove('entra'), {once: true});
@@ -1327,13 +1438,63 @@ function renderDetalhe(d) {
   tick();
 }
 
+function recolhe(s) {  // o topo resume; o resto fica fechado e abre com um clique
+  const titulo = s.querySelector(':scope > h3');
+  const det = h('details', {class: 'det-mais'}, h('summary', {}, icone('seta', 'icone seta-abre'), titulo?.textContent || ''), s);
+  titulo?.remove();
+  det.addEventListener('toggle', () => { if (det.open && st.detalhe?.dados) desenhaGraficos(st.detalhe.dados); });
+  return det;
+}
 function secaoTopo(d) {
+  return h('section', {class: 'det-topo'}, h('div', {class: 'trade', id: 'det-trade'}, ...resumoTrade(d)), caixaAcao(d),
+    d.conectada && d.conta?.length ? contaDemo(d) : null);
+}
+function entradaPapel(e) {  // quando a recomendação chegou a você, e a que preço
+  if (e.desde_modo === 'replay') return e.desde_papel && e.preco_papel ? {ts: e.desde_papel, preco: e.preco_papel} : {ts: e.decisao, preco: e.preco_ref};
+  return {ts: e.desde ?? e.decisao, preco: e.preco_entrada ?? e.preco_ref};
+}
+function textoMov(mov) {
+  return mov == null ? '—' : h('span', {class: mov >= 0 ? 'sobe' : 'desce'}, `${mov >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(mov), 2, false)} ${mov >= 0 ? 'a favor' : 'contra'}`);
+}
+function resumoTrade(d) {  // o que importa primeiro: lado, quando, entrada, agora, a favor ou contra e a saída
   const p = precoAtual(d), v = variacao24h(d);
-  const preco = h('strong', {id: 'det-preco', class: 'det-preco-valor num', 'data-v': p ?? ''}, fmt.preco(p));
-  return h('section', {class: 'det-topo'},
-    h('div', {class: 'det-preco'}, h('span', {class: 'rotulo'}, 'Preço agora'), preco,
-      v == null ? null : h('span', {class: 'variacao ' + (v >= 0 ? 'sobe' : 'desce')}, `${v >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(v), 2, false)} em 24 h`)),
-    caixaAcao(d));
+  const agora = ['Preço agora', h('span', {id: 'det-preco', class: 'det-preco-mini num', 'data-v': p ?? ''}, fmt.preco(p)),
+    v == null ? null : `${v >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(v), 2, false)} em 24 h`];
+  const com = d.estrategias.filter((e) => e.lado);
+  if (!com.length) return [h('div', {class: 'trade-cabeca'}, d.anulado ? h('span', {class: 'pilula apagado'}, 'Não operar') : pilulaLado(0)), fatos([agora]),
+    h('p', {class: 'texto'}, d.anulado ? 'As estratégias pedem lados opostos e se anulam. O cálculo está em "Por que esta decisão".'
+      : d.estrategias.length ? 'Nenhuma estratégia tem posição nesta moeda agora. O motivo está em "Por que esta decisão".' : 'Ainda não há decisão em papel.')];
+  const linhas = com.map((e) => {
+    const ent = entradaPapel(e), mov = ent.preco && p ? (p / ent.preco - 1) * e.lado : null;
+    return {e, ent, mov, usdt: mov == null ? null : Math.abs(e.peso_total) * d.capital * mov};
+  });
+  const mesmoLado = new Set(com.map((e) => e.lado)).size === 1;
+  const peso = linhas.reduce((t, x) => t + Math.abs(x.e.peso_total), 0);
+  const mov = mesmoLado && peso > 0 && linhas.every((x) => x.mov != null)
+    ? linhas.reduce((t, x) => t + x.mov * Math.abs(x.e.peso_total), 0) / peso : null;
+  const usdt = linhas.every((x) => x.usdt != null) ? linhas.reduce((t, x) => t + x.usdt, 0) : null;
+  // uma entrada só: média harmônica pelo peso (o preço que dá o mesmo resultado somado)
+  const entrada = mesmoLado && peso > 0 && linhas.every((x) => x.ent.preco)
+    ? peso / linhas.reduce((t, x) => t + Math.abs(x.e.peso_total) / x.ent.preco, 0) : null;
+  const inicio = Math.min(...linhas.map((x) => x.ent.ts)), ultima = Math.max(...com.map((e) => e.decisao));
+  const proxima = Math.min(...com.map((e) => e.proxima)), varias = linhas.length > 1;
+  return [
+    h('div', {class: 'trade-cabeca'},
+      mesmoLado ? pilulaLado(com[0].lado) : h('span', {class: 'pilula apagado'}, 'Estratégias em lados opostos'),
+      mov == null ? null : h('span', {class: `trade-mov num ${mov >= 0 ? 'sobe' : 'desce'}`}, `${mov >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(mov), 2, false)} ${mov >= 0 ? 'a favor' : 'contra'}`),
+      usdt == null ? null : h('span', {class: 'trade-usdt num', title: 'Pela fatia do capital de cada estratégia, só o preço (sem funding e sem custo)'}, `≈ ${fmt.sinalUsdt(usdt)}`)),
+    fatos([
+      ['Decidida', `${fmt.hora(inicio)} de ${fmt.dia(inicio)}`, ultima > inicio ? `mantida até a decisão das ${fmt.hora(ultima)}` : 'nesta decisão'],
+      ['Entrada', fmt.preco(entrada), varias ? 'média das estratégias, pelo peso' : 'abertura da hora em que foi recomendada'],
+      agora,
+      ['Alvo', 'sem alvo nem stop', h('span', {}, `revista às ${fmt.hora(proxima)} (`, h('span', {'data-ate': proxima}), `); sai se cair do ${d.k_saida}º lugar`)],
+    ]),
+    varias ? h('div', {class: 'trade-rolagem'}, h('table', {class: 'trade-tabela num'},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Estratégia'), h('th', {}, 'Desde'), h('th', {}, 'Entrada'), h('th', {}, 'Até agora'))),
+      h('tbody', {}, ...linhas.map((x) => h('tr', {},
+        h('td', {}, h('span', {class: 'tag-seta ' + (x.e.lado > 0 ? 'compra' : 'venda'), 'aria-hidden': 'true'}, x.e.lado > 0 ? '▲' : '▼'), ` ${x.e.nome}`),
+        h('td', {}, fmt.diaHora(x.ent.ts)), h('td', {}, fmt.preco(x.ent.preco)), h('td', {}, textoMov(x.mov))))))) : null,
+  ];
 }
 function caixaAcao(d) {
   if (d.anulado) return h('div', {class: 'det-acao'}, h('span', {class: 'pilula apagado'}, 'Não operar'),
@@ -1446,32 +1607,25 @@ function medidorRanking(e, d) {
       h('span', {}, `lado ${lado}: 1º`), h('span', {}, `entra até ${k}º · fica até ${ks}º`), h('span', {}, `${e.n}º`)));
 }
 
-// entrada e saída
-function secaoEntradaSaida(d) {
-  const s = secao('Entrada, saída e resultado');
+// entrada do modelo e referências (o resumo do trade está no topo)
+function secaoReferencias(d) {
+  const s = secao('Entrada do modelo e referências');
   const p = precoAtual(d);
   const com = d.estrategias.filter((e) => e.lado);
   if (!com.length) s.append(h('p', {class: 'texto'}, 'Nenhuma estratégia tem posição nesta moeda agora.'));
-  const textoMov = (mov) => mov == null ? '—' : h('span', {class: mov >= 0 ? 'sobe' : 'desce'}, `${mov >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(mov), 2, false)} ${mov >= 0 ? 'a favor' : 'contra'}`);
   for (const e of com) {
-    const entrada = e.preco_entrada ?? e.preco_ref;
+    const entrada = e.preco_entrada ?? e.preco_ref, ent = entradaPapel(e), replay = e.desde_modo === 'replay';
     const mov = entrada && p ? (p / entrada - 1) * e.lado : null;
-    const replay = e.desde_modo === 'replay';
-    const papel = replay && e.desde_papel && e.preco_papel ? e.preco_papel : null;  // a entrada do modelo foi antes do papel
-    const movPapel = papel && p ? (p / papel - 1) * e.lado : null;
-    const inicio = papel ? e.desde_papel : e.desde;
     s.append(h('div', {class: 'det-cartao'},
       h('div', {class: 'det-cartao-cabeca'}, h('strong', {}, e.nome), pilulaLado(e.lado)),
       fatos([
-        papel ? ['Recomendada a você', fmt.preco(papel), `abertura das ${fmt.hora(e.desde_papel)} de ${fmt.dia(e.desde_papel)} · 1ª decisão em papel`] : null,
-        papel ? ['Desde a recomendação', textoMov(movPapel), `preço agora ${fmt.preco(p)}`] : null,
-        ['Entrada do modelo', fmt.preco(entrada), e.desde ? `abertura das ${fmt.hora(e.desde)} de ${fmt.dia(e.desde)}${replay ? ' · antes do papel começar (reconstrução)' : ''}` : null],
-        inicio && inicio !== e.decisao && e.preco_ref ? ['Referência desta decisão', fmt.preco(e.preco_ref), `abertura das ${fmt.hora(e.decisao)}: o período é medido daqui`] : null,
-        [papel ? 'Desde a entrada do modelo' : 'Desde a entrada', textoMov(mov), papel ? 'inclui o período reconstruído' : `preço agora ${fmt.preco(p)}`],
-        ['Saída', 'sem alvo nem stop', h('span', {}, `revista às ${fmt.hora(e.proxima)} (`, h('span', {'data-ate': e.proxima}), `); sai se passar do ${d.k_saida}º lugar`)],
+        ['Recomendada a você', fmt.preco(ent.preco), `abertura das ${fmt.hora(ent.ts)} de ${fmt.dia(ent.ts)}`],
+        replay ? ['Entrada do modelo', fmt.preco(entrada), e.desde ? `abertura das ${fmt.hora(e.desde)} de ${fmt.dia(e.desde)} · antes do papel começar (reconstrução)` : null] : null,
+        replay ? ['Desde a entrada do modelo', textoMov(mov), 'inclui o período reconstruído'] : null,
+        e.preco_ref && e.decisao !== ent.ts ? ['Referência desta decisão', fmt.preco(e.preco_ref), `abertura das ${fmt.hora(e.decisao)}: o período é medido daqui`] : null,
       ])));
   }
-  s.append(contaDemo(d), cartaoGraficoPreco(d));
+  if (!d.conectada || !d.conta?.length) s.append(contaDemo(d));
   return s;
 }
 function contaDemo(d) {
@@ -1585,12 +1739,11 @@ function atualizaDetalheAoVivo(d) {
   const l = d.linhas.find((x) => x.ativo === det.ativo);
   if (l) {
     det.dados.linha = l;
-    const el = $('det-preco');
-    if (el) {
-      const antes = el.dataset.v === '' ? null : +el.dataset.v;
-      el.textContent = fmt.preco(l.preco); el.dataset.v = l.preco ?? '';
-      if (antes != null && l.preco != null && antes !== l.preco) pisca(el, l.preco > antes ? 'sobe' : 'desce');
-    }
+    const el = $('det-preco'), antes = el && el.dataset.v !== '' ? +el.dataset.v : null;
+    const trade = $('det-trade');
+    if (trade) { trade.replaceChildren(...resumoTrade(det.dados)); tick(); }  // % a favor no preço de agora
+    const novo = $('det-preco');
+    if (novo && antes != null && l.preco != null && antes !== l.preco) pisca(novo, l.preco > antes ? 'sobe' : 'desce');
     const box = $('det-acao');
     if (box) preencheAcao(box, l, d);
   }
@@ -1623,10 +1776,10 @@ function mostraDica(x, y, partes) {
   el.style.left = Math.max(8, left) + 'px'; el.style.top = Math.min(innerHeight - hh - 8, top) + 'px';
 }
 function escondeDica() { $('dica').hidden = true; }
-function desenhaGraficos(d) {
+function desenhaGraficos(d) {  // só os visíveis: um gráfico dentro de seção fechada é desenhado ao abrir
   const p = $('g-preco'), f = $('g-funding');
-  if (p) graficoPreco(p, d, st.detalhe?.faixa || '3d');
-  if (f) graficoFunding(f, d, +f.dataset.fim);
+  if (p?.offsetParent) graficoPreco(p, d, st.detalhe?.faixa || '3d');
+  if (f?.offsetParent) graficoFunding(f, d, +f.dataset.fim);
 }
 let redesenho, larguraCorpo = 0;
 new ResizeObserver(([entrada]) => {  // só a largura importa (a altura muda com o conteúdo)
@@ -1851,13 +2004,15 @@ const VEREDITO = {
   abaixo: ['vender', 'Abaixo do esperado'], dentro: ['', '✓ Dentro do esperado'], acima: ['comprar', 'Acima do esperado'],
 };
 
+const ABAS = ['carteira', 'relatorio', 'memoria'];
 function mostraAba(nome) {
-  const r = nome === 'relatorio';
-  $('vista-carteira').hidden = r; $('vista-relatorio').hidden = !r;
+  if (!ABAS.includes(nome)) nome = 'carteira';
+  for (const a of ABAS) $(`vista-${a}`).hidden = a !== nome;
   for (const b of document.querySelectorAll('.aba')) b.setAttribute('aria-selected', String(b.dataset.aba === nome));
   localStorage.setItem('aba', nome);
-  clearInterval(rel.timer); clearInterval(rel.relogio);
-  if (!r) return;
+  clearInterval(rel.timer); clearInterval(rel.relogio); clearInterval(mem.timer); memParar(); escondeDica();
+  if (nome === 'memoria') { carregaMemoria(); mem.timer = setInterval(carregaMemoria, MEM_MS); memAnimar(); return; }
+  if (nome !== 'relatorio') return;
   carregaRelatorio();
   rel.timer = setInterval(() => carregaRelatorio(), REL_MS);
   rel.relogio = setInterval(relTick, 1000);
@@ -1947,35 +2102,35 @@ function relCartoes(d) {
       h('div', {class: 'rel-cartao-topo'}, h('strong', {}, e.nome), h('span', {class: `pilula ${cls}`, title: `${fmt.num(e.z, 1)} desvios da média do backtest`}, texto)),
       h('div', {},
         h('div', {class: `rel-valor num ${corDe(e.liquido)}`}, fmt.pct(e.liquido, 2), h('small', {}, fmt.sinalUsdt(e.usdt))),
-        h('div', {class: 'rel-sub'}, `de ${fmt.num(e.capital, 0)} USDT · período das ${fmt.hora(e.decisao)} às ${fmt.hora(e.fecha)}`)),
-      h('div', {class: 'rel-linhas num'},
-        h('span', {}, `Acertou ${e.acertos} de ${e.n} posições · compras ${fmt.pct(e.compras, 2)} · vendas ${fmt.pct(e.vendas, 2)}`),
-        h('span', {}, `Bruto ${fmt.pct(e.bruto, 2)} · funding ${fmt.pct(e.funding, 2)} · custo ${fmt.pct(e.custo, 2)}`),
-        h('span', {}, `O backtest esperava ${fmt.pct(e.media, 2)} ± ${fmt.pct(e.dp, 2, false)} por ciclo`)),
-      h('div', {class: 'rel-duas'},
-        h('div', {}, h('h4', {}, 'Deu certo'), lista(e.melhores)),
-        h('div', {}, h('h4', {}, 'Deu errado'), lista(e.piores))),
-      h('div', {class: 'rel-pe num'},
-        h('span', {}, `Acumulado em papel: ${fmt.pct(a.total, 2)} em ${a.n} ${a.n === 1 ? 'ciclo' : 'ciclos'}, contando este`),
-        h('span', {}, `Faixa do backtest: ${fmt.pct(a.min, 2)} a ${fmt.pct(a.max, 2)} · ${a.situacao}.${poucos}`),
-        ...e.avisos.map((w) => h('span', {class: 'desce'}, `! ${w}`))));
+        h('div', {class: 'rel-sub'}, `Acertou ${e.acertos} de ${e.n} · período das ${fmt.hora(e.decisao)} às ${fmt.hora(e.fecha)}`)),
+      ...e.avisos.map((w) => h('p', {class: 'rel-aviso desce'}, `! ${w}`)),
+      h('details', {class: 'rel-mais'}, h('summary', {}, icone('seta', 'icone seta-abre'), 'Detalhes'),
+        h('div', {class: 'rel-mais-corpo'},
+          h('div', {class: 'rel-linhas num'},
+            h('span', {}, `Compras ${fmt.pct(e.compras, 2)} · vendas ${fmt.pct(e.vendas, 2)}`),
+            h('span', {}, `Bruto ${fmt.pct(e.bruto, 2)} · funding ${fmt.pct(e.funding, 2)} · custo ${fmt.pct(e.custo, 2)}`),
+            h('span', {}, `O backtest esperava ${fmt.pct(e.media, 2)} ± ${fmt.pct(e.dp, 2, false)} por ciclo`)),
+          h('div', {class: 'rel-duas'},
+            h('div', {}, h('h4', {}, 'Deu certo'), lista(e.melhores)),
+            h('div', {}, h('h4', {}, 'Deu errado'), lista(e.piores))),
+          h('div', {class: 'rel-pe num'},
+            h('span', {}, `Acumulado em papel: ${fmt.pct(a.total, 2)} em ${a.n} ${a.n === 1 ? 'ciclo' : 'ciclos'}, contando este`),
+            h('span', {}, `Faixa do backtest: ${fmt.pct(a.min, 2)} a ${fmt.pct(a.max, 2)} · ${a.situacao}.${poucos}`)))));
     if (novo) card.addEventListener('animationend', () => card.classList.remove('entra'), {once: true});
     return card;
   }));
 }
 
-function relMoedas(d) {
-  const bloco = (titulo, sub, itens, vazio) => h('div', {class: 'card rel-bloco'},
-    h('div', {}, h('h2', {}, titulo), h('p', {class: 'card-sub'}, sub)),
-    itens.length ? h('ul', {class: 'rel-lista'}, ...itens.map((c) => {
-      const partes = c.partes.length > 1 ? h('span', {class: 'rel-partes'}, c.partes.map((p) => `${p.nome}: ${p.lado > 0 ? 'compra' : 'venda'} ${fmt.sinalUsdt(p.usdt)}`).join(' · ')) : null;
-      return h('li', {class: 'rel-moeda'}, h('span', {class: 'avatar', 'aria-hidden': 'true'}, iniciais(c.moeda)),
-        h('span', {style: 'min-width:0'}, h('b', {}, c.moeda), partes),
-        h('span', {class: `num ${corDe(c.usdt)}`}, fmt.sinalUsdt(c.usdt)));
-    })) : h('p', {class: 'rel-nada'}, vazio));
-  $('rel-moedas').replaceChildren(
-    bloco('Moedas que mais ajudaram', 'Na carteira inteira, em USDT', d.ajudaram, 'Nenhuma moeda no lucro.'),
-    bloco('Moedas que mais atrapalharam', 'Na carteira inteira, em USDT', d.atrapalharam, 'Nenhuma moeda no prejuízo.'));
+function relMoedas(d) {  // um cartão só: as 3 que mais ajudaram e as 3 que mais atrapalharam
+  const lista = (itens, vazio) => itens.length ? h('ul', {class: 'rel-lista'}, ...itens.map((c) =>
+    h('li', {class: 'rel-moeda', title: c.partes.map((p) => `${p.nome}: ${p.lado > 0 ? 'compra' : 'venda'} ${fmt.sinalUsdt(p.usdt)}`).join(' · ')},
+      h('span', {class: 'avatar', 'aria-hidden': 'true'}, iniciais(c.moeda)), h('b', {}, c.moeda),
+      h('span', {class: `num ${corDe(c.usdt)}`}, fmt.sinalUsdt(c.usdt))))) : h('p', {class: 'rel-nada'}, vazio);
+  $('rel-moedas').replaceChildren(h('div', {class: 'card rel-bloco'},
+    h('div', {}, h('h2', {}, 'Moedas que mais pesaram'), h('p', {class: 'card-sub'}, 'Na carteira inteira, em USDT · passe o mouse para ver a parte de cada estratégia')),
+    h('div', {class: 'rel-duas'},
+      h('div', {}, h('h4', {}, 'Ajudaram'), lista(d.ajudaram, 'Nenhuma no lucro.')),
+      h('div', {}, h('h4', {}, 'Atrapalharam'), lista(d.atrapalharam, 'Nenhuma no prejuízo.')))));
 }
 
 function relHistorico(d) {
@@ -2004,22 +2159,290 @@ function relHistorico(d) {
 
 function relMemoria(d) {
   const m = d.memoria;
-  $('rel-mem-sub').textContent = `${m.periodos} ${m.periodos === 1 ? 'período fechado guardado' : 'períodos fechados guardados'}`;
-  const itens = [h('div', {}, h('div', {class: 'barra', 'aria-hidden': 'true'}, h('span', {style: `width:${Math.min(100, m.periodos / m.minimo * 100)}%`})),
-    h('p', {class: 'nota', style: 'margin-top:6px'}, `Cada grupo precisa de ${m.minimo} ciclos, em 3 ou mais semanas, antes de a memória propor uma lição.`))];
-  if (!m.licoes.length) itens.push(h('p', {class: 'rel-nada'}, 'Nada aprendido ainda. Por enquanto a memória só guarda o resultado de cada moeda.'));
-  for (const l of m.licoes) {
-    itens.push(h('div', {class: 'rel-licao'},
-      h('span', {}, h('span', {class: `pilula mini ${l.estado}`}, l.estado === 'ativa' ? 'Ativa' : 'Candidata: espera a sua decisão')),
-      h('p', {}, l.regra[0].toUpperCase() + l.regra.slice(1)),
-      h('small', {}, `${l.n} ciclos em ${l.semanas} semanas · válida até ${fmt.dia(l.valida)}`)));
-  }
-  if (m.licoes.some((l) => l.estado === 'candidata')) itens.push(h('p', {class: 'nota'}, 'Para aprovar ou recusar: cripto licoes. Mesmo aprovada, ela não muda a decisão da carteira.'));
+  $('rel-mem-sub').textContent = `${m.periodos} ${m.periodos === 1 ? 'período fechado guardado' : 'períodos fechados guardados'} (${origemCiclos(m)}) · lição: ${m.minimo} ciclos em ${m.dias_min}+ dias`;
+  const itens = m.licoes.map((l) => h('div', {class: 'rel-licao'},
+    h('span', {}, h('span', {class: `pilula mini ${l.estado}`}, l.estado === 'ativa' ? 'Ativa' : 'Candidata: espera a sua decisão')),
+    h('p', {}, l.regra[0].toUpperCase() + l.regra.slice(1)),
+    h('small', {}, `${l.n} ciclos em ${l.dias} dias · válida até ${fmt.dia(l.valida)}`)));
+  if (!m.licoes.length) itens.push(h('p', {class: 'rel-nada'}, m.periodos ? 'Nenhum padrão passou no teste ainda.' : 'Ainda vazia: a tarefa do relatório grava cada ciclo fechado.'));
+  const abrir = h('button', {class: 'botao secundario mini', type: 'button'}, 'Abrir o mapa da memória');
+  abrir.addEventListener('click', () => mostraAba('memoria'));
+  itens.push(h('div', {class: 'rel-mem-acoes'}, abrir,
+    m.licoes.some((l) => l.estado === 'candidata') ? h('span', {class: 'nota'}, 'Para aprovar ou recusar: cripto licoes. Mesmo aprovada, ela não muda a decisão.') : null));
   $('rel-mem').replaceChildren(...itens);
 }
 
 for (const b of document.querySelectorAll('.aba')) b.addEventListener('click', () => mostraAba(b.dataset.aba));
 $('rel-atualizar').addEventListener('click', () => carregaRelatorio(true));
+
+
+// ---------- memória: grafo 3D em canvas, sem biblioteca ----------
+const MEM_MS = 60000;
+const REDUZ = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const mem = {dados: null, timer: null, okEm: 0, pos: new Map(), nasceu: new Map(), proj: [], yaw: 0.7, pitch: -0.35,
+  zoom: 1, arrasto: null, sobre: null, raf: 0, ultimo: 0, cores: null, iniciais: new Set()};
+
+async function carregaMemoria() {
+  let erro = null;
+  try {
+    const d = await api('memoria');
+    if (d.erro) erro = d.erro; else { mem.okEm = Date.now(); renderMemoria(d); }
+  } catch (e) { erro = `a janela perdeu o contato com o servidor local (${e.message})`; }
+  $('mem-erro').replaceChildren(...(erro ? [h('div', {class: 'aviso erro'}, icone('alerta'),
+    h('div', {}, h('strong', {}, 'Não consegui ler a memória'), h('p', {}, mem.dados ? `${erro}. Mostro a última leitura.` : `${erro}.`)))] : []));
+  $('mem-quando').textContent = mem.okEm ? `Atualizado às ${fmt.hora(mem.okEm)} · cresce a cada ciclo fechado, 3 por dia` : '';
+}
+
+function hash01(texto) {  // posição estável: uma moeda nova não embaralha as outras
+  let x = 2166136261;
+  for (const c of texto) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); }
+  return ((x >>> 0) % 100003) / 100003;
+}
+function posicionaMemoria(d) {
+  const est = d.nos.filter((n) => n.tipo === 'estrategia');
+  const angulo = new Map(est.map((n, i) => [n.rotulo, (i / est.length) * 2 * Math.PI + 0.4]));
+  const horas = {};
+  for (const n of d.nos) {
+    if (mem.pos.has(n.id)) continue;
+    let p;
+    if (n.tipo === 'estrategia') {
+      const a = angulo.get(n.rotulo);
+      p = [0.34 * Math.cos(a), 0, 0.34 * Math.sin(a)];
+    } else if (n.tipo === 'moeda') {
+      const t = hash01(n.id) * 2 * Math.PI, y = (hash01(n.id + '#') * 2 - 1) * 0.72, r = Math.sqrt(1 - y * y);
+      p = [1.18 * r * Math.cos(t), 1.18 * y, 1.18 * r * Math.sin(t)];
+    } else {
+      const a0 = angulo.get(n.estrategia) ?? 0;
+      if (n.tipo === 'estrategia_lado') {
+        const a = a0 + (n.rotulo === 'compras' ? 0.42 : -0.42);
+        p = [0.66 * Math.cos(a), n.rotulo === 'compras' ? 0.36 : -0.36, 0.66 * Math.sin(a)];
+      } else {
+        const k = horas[n.estrategia] = (horas[n.estrategia] ?? -1) + 1;
+        const a = a0 + (k - 1) * 0.36;
+        p = [0.78 * Math.cos(a), -0.06 + 0.12 * (k % 2), 0.78 * Math.sin(a)];
+      }
+    }
+    mem.pos.set(n.id, p);
+  }
+}
+
+function renderMemoria(d) {
+  const primeira = !mem.dados, agora = performance.now();
+  d.nos.forEach((n, i) => {  // o que é novo cresce; na 1ª vez, tudo cresce em sequência
+    if (!mem.nasceu.has(n.id)) mem.nasceu.set(n.id, REDUZ ? -1e9 : agora + (primeira ? Math.min(i, 60) * 18 : 0));
+  });
+  if (primeira) mem.iniciais = new Set(d.nos.map((n) => n.id));  // o anel de novidade é só para o que chegar depois
+  mem.dados = d;
+  posicionaMemoria(d);
+  const grupos = d.nos.filter((n) => n.tipo !== 'estrategia');
+  const kpi = (rotulo, valor, sub) => h('div', {class: 'kpi'}, h('span', {class: 'kpi-rotulo'}, rotulo), h('span', {class: 'kpi-valor num'}, String(valor)), h('span', {class: 'kpi-sub'}, sub));
+  $('mem-kpis').replaceChildren(
+    kpi('Ciclos guardados', d.periodos, d.ultimo ? `${origemCiclos(d)} · o último começou ${fmt.diaHora(d.ultimo)}` : 'a tarefa do relatório grava às 05:30, 13:30 e 21:30'),
+    kpi('Grupos observados', grupos.length, `${d.grupos_testados} já com ${d.minimo}+ ciclos, testados`),
+    kpi('Lições', d.licoes, d.licoes ? 'esperam a sua decisão: cripto licoes' : `${d.minimo} ciclos em ${d.dias_min}+ dias e passar no teste`));
+  const vazio = $('mem-vazio');
+  vazio.hidden = d.periodos > 0;
+  vazio.textContent = 'Ainda vazia: só as estratégias. A cada ciclo fechado entram as moedas, os lados e os horários.';
+  $('mem-canvas').setAttribute('aria-label', `Mapa da memória: ${est3(d)} estratégias, ${grupos.length} grupos observados, ${d.licoes} lições. A lista "Em observação" abaixo tem os mesmos dados.`);
+  memLista(d, grupos);
+  memAnimar();
+}
+const origemCiclos = (m) => `${m.papel} em papel, ${m.reconstrucao} ${m.reconstrucao === 1 ? 'reconstruído' : 'reconstruídos'}`;
+const est3 = (d) => d.nos.filter((n) => n.tipo === 'estrategia').length;
+
+function tituloGrupo(n) {
+  if (n.tipo === 'moeda') return `${n.rotulo} · todas as estratégias`;
+  if (n.tipo === 'estrategia_lado') return `${n.estrategia} · ${n.rotulo}`;
+  return `${n.estrategia} · rebalanceamento das ${n.rotulo}`;
+}
+function estadoGrupo(n, d) {
+  if (n.licao) return n.licao === 'ativa' ? 'Lição ativa' : 'Lição candidata: espera a sua decisão (cripto licoes)';
+  const fc = d.minimo - n.n, fd = d.dias_min - n.dias;
+  const base = `${n.n} ${n.n === 1 ? 'ciclo' : 'ciclos'} em ${n.dias} ${n.dias === 1 ? 'dia' : 'dias'}`;
+  if (fc > 0 || fd > 0) return `${base} · faltam ${[fc > 0 ? `${fc} ${fc === 1 ? 'ciclo' : 'ciclos'}` : null, fd > 0 ? `${fd} ${fd === 1 ? 'dia' : 'dias'}` : null].filter(Boolean).join(' e ')} para o teste`;
+  return `${base} · testado: ainda sem padrão`;
+}
+function memLista(d, grupos) {
+  $('mem-lista-sub').textContent = `${d.minimo} ciclos em ${d.dias_min}+ dias para o teste · média por ciclo, em % do capital da estratégia`;
+  if (!grupos.length) { $('mem-lista').replaceChildren(h('p', {class: 'rel-nada', style: 'padding:0 20px 18px'}, 'Nada em observação ainda.')); return; }
+  const ordem = [...grupos].sort((a, b) => (b.licao ? 1 : 0) - (a.licao ? 1 : 0) || Math.abs(b.t) - Math.abs(a.t) || b.n - a.n);
+  const item = (n) => {
+    const cheio = n.n >= d.minimo && n.dias >= d.dias_min;
+    return h('li', {class: `mem-item${n.licao ? ' licao' : ''}`},
+      h('span', {class: 'mem-chave', style: `background:${corCss(n)}`}),
+      h('div', {style: 'min-width:0'}, h('b', {}, tituloGrupo(n)), h('small', {}, estadoGrupo(n, d))),
+      h('div', {class: `mem-barra${cheio ? ' cheia' : ''}`, role: 'img', 'aria-label': `${Math.min(n.n, d.minimo)} de ${d.minimo} ciclos`},
+        h('span', {style: `width:${Math.min(100, n.n / d.minimo * 100)}%`})),
+      h('span', {class: `num ${corDe(n.media)}`}, fmt.pct(n.media, 2)));
+  };
+  const topo = ordem.slice(0, 10), resto = ordem.slice(10);
+  $('mem-lista').replaceChildren(h('ul', {class: 'mem-lista'}, ...topo.map(item)),
+    resto.length ? h('details', {class: 'mem-mais'}, h('summary', {}, `Ver os outros ${resto.length}`), h('ul', {class: 'mem-lista', style: 'padding:8px 0 0'}, ...resto.map(item))) : h('div', {style: 'height:10px'}));
+}
+
+// cores do tema, em RGB, para misturar no canvas
+function rgbDe(nome) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
+  const m = v.match(/^#([0-9a-f]{6})$/i);
+  return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : [128, 128, 128];
+}
+function coresMemoria() {
+  const tema = document.documentElement.dataset.theme;
+  if (mem.cores?.tema !== tema) mem.cores = {tema, ganha: rgbDe('--compra'), perde: rgbDe('--venda'), neutro: rgbDe('--texto-3'),
+    serie: rgbDe('--serie'), marca: rgbDe('--marca'), texto: rgbDe('--texto'), texto2: rgbDe('--texto-2'), fundo: rgbDe('--superficie')};
+  return mem.cores;
+}
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+const mistura = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
+function corNo(n, c) {  // diverge pela força da evidência (t): cinza é ruído, cor forte é consistente
+  if (n.tipo === 'estrategia') return c.serie;
+  const t = Math.max(-1, Math.min(1, (n.t || 0) / 3));
+  return mistura(c.neutro, t >= 0 ? c.ganha : c.perde, Math.abs(t));
+}
+const corCss = (n) => rgba(corNo(n, coresMemoria()), 1);
+const raioNo = (n) => n.tipo === 'estrategia' ? 12 : Math.min(17, 3.5 + 2.1 * Math.sqrt(n.n || 0));
+const suave = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+
+function memAnimar() { if (!mem.raf && !$('vista-memoria').hidden) { mem.ultimo = 0; mem.raf = requestAnimationFrame(memQuadro); } }
+function memParar() { cancelAnimationFrame(mem.raf); mem.raf = 0; }
+function memQuadro(t) {
+  mem.raf = 0;
+  if ($('vista-memoria').hidden || !mem.dados) return;
+  const dt = mem.ultimo ? Math.min(0.06, (t - mem.ultimo) / 1000) : 0;
+  mem.ultimo = t;
+  if (!mem.arrasto && !REDUZ && !document.hidden) mem.yaw += dt * 0.12;  // gira devagar sozinho
+  desenhaMemoria(t);
+  mem.raf = requestAnimationFrame(memQuadro);
+}
+
+function desenhaMemoria(t) {
+  const cv = $('mem-canvas'), W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (!W || !H) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d'), c = coresMemoria(), d = mem.dados;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const cy = Math.cos(mem.yaw), sy = Math.sin(mem.yaw), cp = Math.cos(mem.pitch), sp = Math.sin(mem.pitch);
+  const escala = Math.min(W * 0.62, H) * 0.36 * mem.zoom, cam = 3.4;
+  const proj = new Map();
+  for (const n of d.nos) {
+    const [x, y, z] = mem.pos.get(n.id);
+    const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+    const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+    const f = cam / (cam + z2);
+    proj.set(n.id, {n, x: W / 2 + x1 * f * escala, y: H / 2 - y2 * f * escala, z: z2, f,
+      perto: Math.max(0, Math.min(1, (1.3 - z2) / 2.6)), cresce: suave((t - mem.nasceu.get(n.id)) / 650)});
+  }
+  // ligações, de trás para a frente
+  const ls = d.ligacoes.map((l) => ({l, a: proj.get(l.de), b: proj.get(l.para)})).filter((x) => x.a && x.b)
+    .sort((p, q) => (q.a.z + q.b.z) - (p.a.z + p.b.z));
+  g.lineCap = 'round';
+  for (const {l, a, b} of ls) {
+    const k = b.cresce;
+    if (k <= 0) continue;
+    const forca = Math.min(1, Math.sqrt(l.n) / 4), perto = (a.perto + b.perto) / 2;
+    const cor = l.media > 0 ? c.ganha : l.media < 0 ? c.perde : c.neutro;
+    const foco = mem.sobre && (mem.sobre === l.de || mem.sobre === l.para);
+    g.strokeStyle = rgba(foco ? cor : mistura(c.neutro, cor, 0.55), (foco ? 0.85 : 0.1 + 0.32 * forca) * (0.35 + 0.65 * perto));
+    g.lineWidth = (0.6 + 0.55 * Math.sqrt(l.n)) * (a.f + b.f) / 2;
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k); g.stroke();
+  }
+  // pontos, de trás para a frente
+  const ps = [...proj.values()].sort((p, q) => q.z - p.z);
+  for (const p of ps) desenhaNo(g, p, c, d, t);
+  // rótulos: as estratégias sempre; os maiores grupos e o ponto sob o mouse
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  const maiores = new Set(ps.filter((p) => p.n.tipo === 'moeda').sort((p, q) => q.n.n - p.n.n).slice(0, 4).map((p) => p.n.id));  // poucos rótulos: o centro não embola
+  for (const p of ps) {
+    const n = p.n, sob = mem.sobre === n.id;
+    if (n.tipo !== 'estrategia' && !sob && !maiores.has(n.id)) continue;
+    const r = raioNo(n) * p.f * p.cresce;
+    g.font = `${n.tipo === 'estrategia' ? 600 : 500} ${n.tipo === 'estrategia' ? 12.5 : 11}px Inter, system-ui, sans-serif`;
+    const texto = n.tipo === 'estrategia' ? n.rotulo : n.tipo === 'moeda' ? n.rotulo : `${n.rotulo} · ${n.estrategia}`;
+    g.lineWidth = 3; g.strokeStyle = rgba(c.fundo, 0.85); g.lineJoin = 'round';
+    g.strokeText(texto, p.x, p.y + r + 5);
+    g.fillStyle = rgba(n.tipo === 'estrategia' || sob ? c.texto : c.texto2, (0.55 + 0.45 * p.perto) * p.cresce);
+    g.fillText(texto, p.x, p.y + r + 5);
+  }
+  mem.proj = ps;
+}
+function desenhaNo(g, p, c, d, t) {
+  const n = p.n, r = raioNo(n) * p.f * p.cresce;
+  if (r <= 0.2) return;
+  const alfa = 0.45 + 0.55 * p.perto;
+  if (n.licao) {  // lição: halo na cor da marca
+    const pulso = REDUZ ? 0 : 1.5 * Math.sin(t / 420);
+    const gr = g.createRadialGradient(p.x, p.y, r, p.x, p.y, r + 12 + pulso);
+    gr.addColorStop(0, rgba(c.marca, 0.55 * alfa)); gr.addColorStop(1, rgba(c.marca, 0));
+    g.fillStyle = gr; g.beginPath(); g.arc(p.x, p.y, r + 12 + pulso, 0, 2 * Math.PI); g.fill();
+  }
+  const idade = t - mem.nasceu.get(n.id);  // descoberta nova: um anel que se expande e some
+  if (!REDUZ && idade > 0 && idade < 2400 && !mem.iniciais.has(n.id)) {
+    const k = idade / 2400;
+    g.strokeStyle = rgba(c.marca, 0.6 * (1 - k)); g.lineWidth = 2;
+    g.beginPath(); g.arc(p.x, p.y, r + 4 + 22 * k, 0, 2 * Math.PI); g.stroke();
+  }
+  g.fillStyle = rgba(corNo(n, c), alfa);
+  g.beginPath(); g.arc(p.x, p.y, r, 0, 2 * Math.PI); g.fill();
+  g.strokeStyle = rgba(c.fundo, 0.9); g.lineWidth = 2; g.stroke();  // anel da superfície separa os pontos
+  if (n.tipo !== 'estrategia') {  // anel: caminho até o teste
+    const k = Math.min(1, n.n / d.minimo) * Math.min(1, n.dias / d.dias_min);
+    g.strokeStyle = rgba(k >= 1 ? c.texto2 : c.neutro, 0.75 * alfa); g.lineWidth = 1.5;
+    g.beginPath(); g.arc(p.x, p.y, r + 3, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * k); g.stroke();
+  }
+  if (mem.sobre === n.id) { g.strokeStyle = rgba(c.texto, 0.95); g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, r + 6, 0, 2 * Math.PI); g.stroke(); }
+}
+
+function noSob(x, y) {
+  let melhor = null, dist = Infinity;
+  for (const p of mem.proj) {
+    const r = Math.max(8, raioNo(p.n) * p.f + 4), dd = Math.hypot(p.x - x, p.y - y);
+    if (dd <= r && (dd < dist || (melhor && p.z < melhor.z && dd <= r))) { melhor = p; dist = dd; }
+  }
+  return melhor;
+}
+function dicaNo(p, ev) {
+  const n = p.n, d = mem.dados;
+  if (n.tipo === 'estrategia') {
+    const ligados = d.ligacoes.filter((l) => l.de === n.id);
+    return mostraDica(ev.clientX, ev.clientY, [h('strong', {}, n.rotulo), h('div', {}, `${ligados.length} grupos ligados a ela na memória`)]);
+  }
+  mostraDica(ev.clientX, ev.clientY, [h('strong', {}, tituloGrupo(n)),
+    h('div', {}, estadoGrupo(n, d)),
+    h('div', {}, `Média por ciclo: ${fmt.pct(n.media, 3)} do capital da estratégia`),
+    n.regra ? h('div', {}, n.regra[0].toUpperCase() + n.regra.slice(1)) : null].filter(Boolean));
+}
+(() => {
+  const cv = $('mem-canvas');
+  cv.addEventListener('pointerdown', (ev) => {
+    mem.arrasto = {x: ev.clientX, y: ev.clientY, yaw: mem.yaw, pitch: mem.pitch};
+    cv.setPointerCapture(ev.pointerId); cv.classList.add('arrastando'); escondeDica();
+  });
+  cv.addEventListener('pointermove', (ev) => {
+    if (mem.arrasto) {
+      mem.yaw = mem.arrasto.yaw + (ev.clientX - mem.arrasto.x) * 0.008;
+      mem.pitch = Math.max(-1.25, Math.min(1.25, mem.arrasto.pitch + (ev.clientY - mem.arrasto.y) * 0.006));
+      return;
+    }
+    const caixa = cv.getBoundingClientRect(), p = noSob(ev.clientX - caixa.left, ev.clientY - caixa.top);
+    mem.sobre = p?.n.id ?? null;
+    cv.style.cursor = p ? 'pointer' : '';
+    if (p) dicaNo(p, ev); else escondeDica();
+  });
+  const solta = () => { mem.arrasto = null; cv.classList.remove('arrastando'); };
+  cv.addEventListener('pointerup', solta); cv.addEventListener('pointercancel', solta);
+  cv.addEventListener('pointerleave', () => { if (!mem.arrasto) { mem.sobre = null; escondeDica(); } });
+  cv.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    mem.zoom = Math.max(0.6, Math.min(2.6, mem.zoom * Math.exp(-ev.deltaY * 0.0012)));
+  }, {passive: false});
+  cv.addEventListener('keydown', (ev) => {  // teclado: setas giram, + e - aproximam
+    const passo = {ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12]}[ev.key];
+    if (passo) { ev.preventDefault(); mem.yaw += passo[0]; mem.pitch = Math.max(-1.25, Math.min(1.25, mem.pitch + passo[1])); }
+    else if (ev.key === '+' || ev.key === '=') mem.zoom = Math.min(2.6, mem.zoom * 1.15);
+    else if (ev.key === '-') mem.zoom = Math.max(0.6, mem.zoom / 1.15);
+  });
+})();
 
 // ---------- tema, sempre na frente, ping ----------
 function aplicaTema(tema) {
@@ -2062,7 +2485,8 @@ setInterval(() => {  // sinal de vida; e confere o 'sempre na frente' (só age s
 // fechou a janela: avisa o servidor para sair logo (num F5 a página volta e ele continua)
 addEventListener('pagehide', () => navigator.sendBeacon(`/api/sair?${new URLSearchParams({t: TOKEN})}`));
 if (PARAMS.get('iniciar') === '1') iniciar();
-if ((PARAMS.get('aba') || localStorage.getItem('aba')) === 'relatorio') mostraAba('relatorio');
+const abaSalva = PARAMS.get('aba') || localStorage.getItem('aba');
+if (abaSalva && abaSalva !== 'carteira') mostraAba(abaSalva);
 </script>
 </body>
 </html>

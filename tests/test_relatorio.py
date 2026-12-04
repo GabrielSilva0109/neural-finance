@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from neural_finance.journal.store import Journal
+from neural_finance.journal.store import MEMORY_MODES, Journal
 from neural_finance.live.carteira import Reference, official_runs
 from neural_finance.live.relatorio import (
     Scan,
@@ -42,7 +42,10 @@ def test_closed_results_per_asset_add_up_to_the_official_outcome(tmp_path):
         assert done == periods.height and warnings == []
         assert journal.unrecorded_periods().is_empty()  # não grava duas vezes
         a = journal.asset_results()
-        o = journal.outcomes("paper")
+        o = journal.outcomes(MEMORY_MODES)
+        paper_only = journal.asset_results(("paper",))
+    assert set(a["mode"]) == {"paper", "replay"}  # a reconstrução também entra na memória
+    assert 0 < paper_only.height < a.height
     per_period = a.group_by("strategy", "ts").agg(
         pl.col("gross").sum().alias("g"), pl.col("funding_cost").sum().alias("f")
     )
@@ -99,26 +102,29 @@ def test_band_and_verdict():
     assert "dentro" in verdict(0.0, ref)
 
 
-def synthetic(days: int, effect: float, weeks_with_effect: int = 99, seed: int = 1) -> pl.DataFrame:
+def synthetic(days: int, effect: float, days_with_effect: int = 999, seed: int = 1) -> pl.DataFrame:
     """Um grupo observado a cada 8 h; `effect` é a média por período."""
     rng = np.random.default_rng(seed)
     n = days * 3
     ts = [datetime(2026, 12, 1, 1) + timedelta(hours=8 * i) for i in range(n)]
-    week = np.array([(t - ts[0]).days // 7 for t in ts])
-    mean = np.where(week < weeks_with_effect, effect, 0.0)
+    day = np.array([(t - ts[0]).days for t in ts])
+    mean = np.where(day < days_with_effect, effect, 0.0)
     return pl.DataFrame({"dimension": "estrategia_lado", "key": "s|venda", "ts": ts,
                          "value": rng.normal(mean, 0.002)})  # fmt: skip
 
 
-def test_lesson_needs_sample_significance_and_several_weeks():
-    assert mine_lessons(synthetic(8, -0.002)).found == []  # 24 períodos: pouco
-    scan = mine_lessons(synthetic(30, -0.002))
+def test_lesson_needs_sample_significance_and_several_days():
+    assert mine_lessons(synthetic(3, -0.002)).found == []  # 9 períodos: pouco
+    scan = mine_lessons(synthetic(5, -0.002))  # 15 períodos em 5 dias
     assert [e.key for e in scan.found] == ["s|venda"]
-    assert scan.found[0].direction == -1 and scan.found[0].weeks >= 3
+    assert scan.found[0].direction == -1 and scan.found[0].days >= 3
     assert "perde" in scan.found[0].rule
-    assert mine_lessons(synthetic(30, 0.0)).found == []  # só ruído
-    # um efeito que só existe na primeira semana não repete em semanas diferentes
-    assert mine_lessons(synthetic(30, -0.01, weeks_with_effect=1)).found == []
+    assert mine_lessons(synthetic(5, 0.0)).found == []  # só ruído
+    # um efeito que só existe no primeiro dia não repete em dias diferentes
+    assert mine_lessons(synthetic(5, -0.01, days_with_effect=1)).found == []
+    # o andamento de todos os grupos, mesmo os que ainda não têm amostra
+    (w,) = mine_lessons(synthetic(2, -0.002)).watching
+    assert (w.key, w.n, w.days) == ("s|venda", 6, 2) and w.t_stat < 0
 
 
 def test_bonferroni_counts_every_group_tested():
@@ -161,7 +167,7 @@ def test_observations_group_by_side_coin_and_hour(tmp_path):
     p, cfg, journal = full_run(tmp_path)
     with journal:
         backfill(journal, p)
-        obs = observations(journal.asset_results(), journal.outcomes("paper"))
+        obs = observations(journal.asset_results(), journal.outcomes(MEMORY_MODES))
     assert set(obs["dimension"]) == {"estrategia_lado", "moeda", "estrategia_hora"}
     sides = obs.filter(pl.col("dimension") == "estrategia_lado")["key"].unique().to_list()
     assert {"fund8|compra", "fund8|venda"} <= set(sides)
@@ -230,3 +236,20 @@ def test_build_cycle_reads_without_writing_and_writes_when_asked(tmp_path, monke
     assert {s for s, _ in saved} == {r.strategy for r in written.reports}
     for rep in written.reports:
         assert dict(saved)[rep.strategy] == pytest.approx(rep.net)
+
+
+def test_old_journal_gets_the_lessons_counted_in_days(tmp_path):
+    import duckdb
+
+    path = tmp_path / "antigo.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute("""CREATE TABLE lessons (id VARCHAR PRIMARY KEY, rule VARCHAR NOT NULL,
+        dimension VARCHAR NOT NULL, key VARCHAR NOT NULL, direction INTEGER NOT NULL, n INTEGER,
+        mean DOUBLE, t_stat DOUBLE, p_adj DOUBLE, weeks INTEGER, status VARCHAR NOT NULL,
+        created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL,
+        valid_until TIMESTAMP NOT NULL)""")  # fmt: skip
+    con.close()
+    with Journal.open(path) as j:
+        assert "days" in j.lessons().columns and "weeks" not in j.lessons().columns
+        update_lessons(j, mine_lessons(synthetic(5, -0.002)), datetime(2026, 12, 20))
+        assert j.lessons()["days"].to_list() == [5]

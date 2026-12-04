@@ -9,7 +9,7 @@ parcial errou.
 
 A partir dessa memória, `mine_lessons` procura padrões que se repetem (um lado que perde,
 um horário, uma moeda). Um padrão só vira **lição candidata** com amostra mínima, teste
-estatístico corrigido para muitas comparações e repetição em semanas diferentes. Lição
+estatístico corrigido para muitas comparações e repetição em dias diferentes. Lição
 candidata não muda nada: só vale depois de você aprovar, e mesmo aprovada ela não altera
 a decisão da carteira (os parâmetros são os da pesquisa; mudá-los exige nova rodada).
 """
@@ -34,10 +34,11 @@ from neural_finance.venues.binance.panel import Panel
 BRT = timedelta(hours=-3)
 
 # Regras para uma lição candidata (docs/ARQUITETURA.md, "Memória de lições")
-MIN_CASES = 30  # períodos observados no grupo
-MIN_WEEKS = 3  # semanas diferentes, cada uma com pelo menos MIN_PER_WEEK casos
-MIN_PER_WEEK = 3
-WEEK_AGREEMENT = 2 / 3  # fração das semanas que tem o mesmo sinal da média
+# Desde 04/12/2026: 10 ciclos em 3+ dias, a pedido (antes: 30 ciclos em 3+ semanas). Com
+# pouca amostra, quem segura o acaso é o teste com a correção de Bonferroni.
+MIN_CASES = 10  # períodos observados no grupo
+MIN_DAYS = 3  # dias diferentes com casos
+DAY_AGREEMENT = 2 / 3  # fração dos dias que tem o mesmo sinal da média
 ALPHA = 0.05  # depois da correção de Bonferroni
 VALID_DAYS = 30
 
@@ -354,8 +355,8 @@ class Evidence:
     mean: float
     t_stat: float
     p_adj: float
-    weeks: int
-    agree: float  # fração das semanas com o mesmo sinal da média
+    days: int
+    agree: float  # fração dos dias com o mesmo sinal da média
 
     @property
     def direction(self) -> int:
@@ -385,6 +386,19 @@ class Scan:
     groups: int  # grupos com amostra suficiente (as comparações da correção)
     largest: int  # maior amostra entre todos os grupos
     best_key: str
+    watching: list[Watch] = field(default_factory=list)  # todos os grupos, com o andamento
+
+
+@dataclass
+class Watch:
+    """Um grupo da memória a caminho de virar lição (ou não)."""
+
+    dimension: str
+    key: str
+    n: int
+    days: int
+    mean: float
+    t_stat: float  # 0 quando ainda não dá para medir
 
 
 def observations(assets: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
@@ -424,39 +438,37 @@ def _p_value(v: np.ndarray, sign: float) -> float:
 def mine_lessons(obs: pl.DataFrame) -> Scan:
     """Procura grupos cujo resultado médio é diferente de zero de forma robusta.
 
-    Para virar candidata, a média do grupo tem que: ter `MIN_CASES` períodos; passar no teste
-    t com correção de Bonferroni (uma comparação por grupo com amostra suficiente); ter o
-    mesmo sinal na maioria das semanas; e continuar significativa tirando qualquer semana
-    sozinha (um efeito de uma semana só não é padrão).
+    Para virar candidata, a média do grupo tem que: ter `MIN_CASES` períodos em `MIN_DAYS`
+    dias ou mais; passar no teste t com correção de Bonferroni (uma comparação por grupo com
+    amostra suficiente); ter o mesmo sinal na maioria dos dias; e continuar significativa
+    tirando qualquer dia sozinho (um efeito de um dia só não é padrão).
     """
-    candidates, largest, best_key = [], 0, "-"
+    candidates, watching, largest, best_key = [], [], 0, "-"
     for (dim, key), g in obs.group_by("dimension", "key"):
         n = g.height
         if n > largest:
             largest, best_key = n, f"{key}"
-        if n < MIN_CASES:
-            continue
-        g = g.with_columns((pl.col("ts").dt.iso_year() * 100 + pl.col("ts").dt.week()).alias("wk"))
-        v, wk = g["value"].to_numpy(), g["wk"].to_numpy()
-        if v.std(ddof=1) == 0:
-            continue
+        v, day = g["value"].to_numpy(), g["ts"].dt.date().to_numpy()
+        days = np.unique(day)
         mean = float(v.mean())
-        t = mean / (v.std(ddof=1) / math.sqrt(n))
+        sd = float(v.std(ddof=1)) if n > 1 else 0.0
+        t = mean / (sd / math.sqrt(n)) if sd > 0 else 0.0
+        watching.append(Watch(dim, key, n, len(days), mean, t))
+        if n < MIN_CASES or sd == 0:
+            continue
         p = _p_value(v, np.sign(mean))
-        weeks = [w for w in np.unique(wk) if (wk == w).sum() >= MIN_PER_WEEK]
-        agree = float(
-            np.mean([np.sign(v[wk == w].mean()) == np.sign(mean) for w in weeks]) if weeks else 0
-        )
-        worst = max((_p_value(v[wk != w], np.sign(mean)) for w in weeks), default=1.0)
-        candidates.append((dim, key, n, mean, t, max(p, worst), len(weeks), agree))
+        agree = float(np.mean([np.sign(v[day == d].mean()) == np.sign(mean) for d in days]))
+        worst = max((_p_value(v[day != d], np.sign(mean)) for d in days), default=1.0)
+        candidates.append((dim, key, n, mean, t, max(p, worst), len(days), agree))
     m = len(candidates)
     found = []
-    for dim, key, n, mean, t, p, weeks, agree in candidates:
+    for dim, key, n, mean, t, p, days_n, agree in candidates:
         p_adj = min(1.0, p * m)
-        if p_adj < ALPHA and weeks >= MIN_WEEKS and agree >= WEEK_AGREEMENT:
-            found.append(Evidence(dim, key, n, mean, t, p_adj, weeks, agree))
+        if p_adj < ALPHA and days_n >= MIN_DAYS and agree >= DAY_AGREEMENT:
+            found.append(Evidence(dim, key, n, mean, t, p_adj, days_n, agree))
     found.sort(key=lambda e: e.p_adj)
-    return Scan(found, m, largest, best_key)
+    watching.sort(key=lambda w: (-w.n, w.dimension, w.key))
+    return Scan(found, m, largest, best_key, watching)
 
 
 def update_lessons(journal: Journal, scan: Scan, now: datetime) -> dict[str, list[str]]:
@@ -484,7 +496,7 @@ def update_lessons(journal: Journal, scan: Scan, now: datetime) -> dict[str, lis
         journal.upsert_lesson({
             "id": e.id, "rule": e.rule, "dimension": e.dimension, "key": e.key,
             "direction": e.direction, "n": e.n, "mean": e.mean, "t_stat": e.t_stat,
-            "p_adj": e.p_adj, "weeks": e.weeks, "status": status, "created_at": created,
+            "p_adj": e.p_adj, "days": e.days, "status": status, "created_at": created,
             "updated_at": now, "valid_until": valid_until,
         })  # fmt: skip
     for lid, old in existing.items():
@@ -552,7 +564,7 @@ def render_lessons(journal: Journal, scan: Scan | None, changes: dict[str, list[
         elif not scan.groups:
             out.append(f"   Ainda não há amostra para concluir nada: o maior grupo tem "
                        f"{scan.largest} período(s) ({scan.best_key}); o mínimo é {MIN_CASES}, "
-                       f"em {MIN_WEEKS}+ semanas.")  # fmt: skip
+                       f"em {MIN_DAYS}+ dias.")  # fmt: skip
         else:
             out.append(f"   Procurei padrões em {scan.groups} grupos com {MIN_CASES}+ "
                        f"períodos (maior: {scan.largest}); "

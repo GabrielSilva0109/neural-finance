@@ -28,12 +28,14 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
 import traceback
 import webbrowser
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,9 +44,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import duckdb
+import polars as pl
 
 from neural_finance.config import git_version, read_env, resolve
-from neural_finance.journal.store import Journal
+from neural_finance.journal.store import MEMORY_MODES, Journal
 from neural_finance.live.asset import Reason, explain
 from neural_finance.live.carteira import (
     Run,
@@ -57,11 +60,15 @@ from neural_finance.live.carteira import (
 )
 from neural_finance.live.orders import OrderLine, plan_orders
 from neural_finance.live.relatorio import (
+    MIN_CASES,
+    MIN_DAYS,
     Cycle,
     band,
     build_cycle,
     coin_totals,
     headline,
+    mine_lessons,
+    observations,
     verdict_key,
 )
 from neural_finance.live.tracking import (
@@ -107,6 +114,7 @@ BRT = timedelta(hours=-3)
 NAMES = {"funding_8h": "Funding 8h", "funding_24h": "Funding 24h",
          "momentum_30d_8h": "Momentum 30d"}  # fmt: skip
 SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
+APP_URL = re.compile(r"--app=http://127\.0\.0\.1:(\d+)/")  # a janela no Edge, pela linha de comando
 
 
 def brt(ts: datetime) -> str:
@@ -170,6 +178,7 @@ class Worker:
         self._intervals: tuple[float, dict[str, int]] | None = None
         self._clock: tuple[float, float] | None = None
         self._report: tuple[float, dict[str, Any]] | None = None
+        self._memory: tuple[float, dict[str, Any]] | None = None
         self._synced = False
 
     def now_ms(self) -> int:
@@ -300,6 +309,20 @@ class Worker:
                 return {**cached[1], "avisos": notes}
             raise LookupError("o diário está em uso pela tarefa agendada; tente de novo") from exc
         self._report = (time.monotonic(), body)
+        return body
+
+    def memory(self) -> dict[str, Any]:
+        cached = self._memory
+        if cached and time.monotonic() - cached[0] < REPORT_TTL_S:
+            return cached[1]
+        try:
+            with Journal.open(resolve(self.cfg.journal), wait_s=5) as journal:
+                body = memory_view(journal, self.cfg)
+        except duckdb.IOException as exc:
+            if cached:
+                return cached[1]
+            raise LookupError("o diário está em uso pela tarefa agendada; tente de novo") from exc
+        self._memory = (time.monotonic(), body)
         return body
 
     # o detalhe de uma moeda
@@ -610,15 +633,79 @@ def report_view(
         "aguardando": waiting_view_of(cycle.waiting),
         "sem_periodo": [name(n) for n in cycle.stale],
         "memoria": {
-            "periodos": assets.select("strategy", "ts").unique().height if assets.height else 0,
-            "minimo": 30,
+            **memory_periods(assets),
+            "minimo": MIN_CASES, "dias_min": MIN_DAYS,
             "licoes": [{"id": r["id"], "regra": r["rule"], "estado": r["status"], "n": r["n"],
-                        "semanas": r["weeks"], "valida": epoch_ms(r["valid_until"])}
+                        "dias": r["days"], "valida": epoch_ms(r["valid_until"])}
                        for r in journal.lessons().iter_rows(named=True)
                        if r["status"] in ("candidata", "ativa")],
         },
         "avisos": cycle.warnings,
     }  # fmt: skip
+
+
+def memory_periods(assets: pl.DataFrame) -> dict[str, int]:
+    """Quantos períodos fechados a memória tem: no total, do papel e da reconstrução."""
+    if not assets.height:
+        return {"periodos": 0, "papel": 0, "reconstrucao": 0}
+    per = assets.select("strategy", "ts", "mode").unique()
+    return {"periodos": per.height, "papel": per.filter(pl.col("mode") == "paper").height,
+            "reconstrucao": per.filter(pl.col("mode") == "replay").height}  # fmt: skip
+
+
+def group_label(dim: str, key: str) -> tuple[str, str]:
+    """(estratégia, rótulo curto) de um grupo da memória."""
+    if dim == "moeda":
+        return "", base_asset(key)
+    strategy, rest = key.split("|")
+    if dim == "estrategia_lado":
+        return strategy, "compras" if rest == "compra" else "vendas"
+    hour = int(rest[:2])  # "01h UTC"
+    return strategy, f"{(hour - 3) % 24:02d}h"
+
+
+def memory_view(journal: Journal, cfg: SignalsConfig) -> dict[str, Any]:
+    """A memória como grafo: estratégias no centro, os grupos que ela testa em volta.
+
+    Cada grupo (um lado, um horário, uma moeda) é um ponto; o tamanho é o número de ciclos
+    fechados, a cor é o resultado médio. Moedas ligam às estratégias que as tiveram, com a
+    espessura pelo número de ciclos. Uma lição acende o ponto do grupo dela.
+    """
+    assets, outcomes = journal.asset_results(), journal.outcomes(MEMORY_MODES)
+    scan = mine_lessons(observations(assets, outcomes))
+    lessons = {(r["dimension"], r["key"]): r for r in journal.lessons().iter_rows(named=True)
+               if r["status"] in ("candidata", "ativa")}  # fmt: skip
+    nodes = [{"id": f"e:{k}", "tipo": "estrategia", "rotulo": name(k)} for k in cfg.strategies]
+    links = []
+    for w in scan.watching:
+        strategy, label = group_label(w.dimension, w.key)
+        lesson = lessons.get((w.dimension, w.key))
+        nodes.append({"id": f"{w.dimension}:{w.key}", "tipo": w.dimension, "rotulo": label,
+                      "estrategia": name(strategy) if strategy else None, "n": w.n,
+                      "dias": w.days, "media": finite(w.mean), "t": finite(w.t_stat),
+                      "licao": lesson["status"] if lesson else None,
+                      "regra": lesson["rule"] if lesson else None})  # fmt: skip
+        if strategy:
+            links.append({"de": f"e:{strategy}", "para": f"{w.dimension}:{w.key}", "n": w.n,
+                          "media": finite(w.mean)})  # fmt: skip
+    if assets.height:
+        net = (pl.col("gross") - pl.col("funding_cost")).alias("net")
+        pairs = (
+            assets.with_columns(net)
+            .group_by("strategy", "symbol")
+            .agg(
+                pl.len().alias("n"),
+                pl.col("net").mean().alias("media"),
+                pl.col("side").mean().alias("lado"),
+            )
+        )
+        for r in pairs.sort("strategy", "symbol").iter_rows(named=True):
+            links.append({"de": f"e:{r['strategy']}", "para": f"moeda:{r['symbol']}", "n": r["n"],
+                          "media": finite(r["media"]), "lado": finite(r["lado"])})  # fmt: skip
+    last = assets["ts"].max() if assets.height else None
+    return {"nos": nodes, "ligacoes": links, **memory_periods(assets),
+            "ultimo": epoch_ms(last) if last else None, "minimo": MIN_CASES, "dias_min": MIN_DAYS,
+            "grupos_testados": scan.groups, "licoes": len(lessons)}  # fmt: skip
 
 
 # servidor local: só a janela fala com ele
@@ -698,6 +785,8 @@ class Handler(BaseHTTPRequestHandler):
             symbol = query.get("s", [""])[0]
             body = (self.server.call(worker.detail, symbol) if SYMBOL.match(symbol)
                     else {"erro": "ativo inválido"})  # fmt: skip
+        elif url.path == "/api/memoria":
+            body = self.server.call(worker.memory)
         elif url.path == "/api/relatorio":
             body = self.server.call(worker.report, query.get("f", ["0"])[0] == "1")
         elif url.path == "/api/topo":
@@ -780,6 +869,61 @@ def find_edge() -> str | None:
     return shutil.which("msedge")
 
 
+def stale_windows(
+    processes: str, profile: Path, port: int, listening: Callable[[int], bool]
+) -> list[int]:
+    """Processos do Edge com janelas da carteira de uma execução anterior.
+
+    processes: uma linha por processo, "pid<TAB>linha de comando". Conta só o processo
+    principal do perfil da janela (o seu Edge e os processos filhos ficam de fora). É de antes
+    se aponta para esta porta (o servidor acabou de abri-la) ou para uma em que ninguém
+    responde; se aponta para outra porta viva, é outra janela aberta, e fica.
+    """
+    mine = f"--user-data-dir={profile}".lower()
+    pids = []
+    for line in processes.splitlines():
+        pid, _, cmd = line.strip().partition("\t")
+        app = APP_URL.search(cmd)
+        if not pid.isdigit() or mine not in cmd.lower() or "--type=" in cmd or app is None:
+            continue
+        other = int(app.group(1))
+        if other == port or not listening(other):
+            pids.append(int(pid))
+    return pids
+
+
+def port_listening(port: int) -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(0.3)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def close_stale_windows(profile: Path, port: int) -> int:
+    """Fecha a janela que o Windows reabre depois de reiniciar, sem o programa por trás.
+
+    A página também se fecha sozinha quando o servidor recusa o código antigo, mas o Edge só
+    recarrega uma página de erro de tempos em tempos (pode levar minutos).
+    """
+    if os.name != "nt":
+        return 0
+    query = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+             "ForEach-Object { [string]$_.ProcessId + [char]9 + $_.CommandLine }")  # fmt: skip
+    hidden = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", query],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            creationflags=hidden,
+        ).stdout  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    pids = stale_windows(out, profile, port, port_listening)
+    for pid in pids:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
+                       creationflags=hidden)  # fmt: skip
+    return len(pids)
+
+
 def open_window(url: str) -> None:
     edge = find_edge()
     if edge is None:
@@ -787,9 +931,12 @@ def open_window(url: str) -> None:
         webbrowser.open(url)
         return
     profile = resolve(Path("data/janela/edge"))  # perfil só da janela: não mexe no seu Edge
+    if closed := close_stale_windows(profile, urlsplit(url).port or PORT):
+        print(f"Fechei {closed} janela(s) de uma execução anterior.", flush=True)
+        time.sleep(1)  # o Edge solta o perfil
     subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}",
-                      "--window-size=1100,760", "--no-first-run",
-                      "--no-default-browser-check"])  # fmt: skip
+                      "--window-size=1100,760", "--no-first-run", "--no-default-browser-check",
+                      "--hide-crash-restore-bubble"])  # fmt: skip
 
 
 def main() -> None:

@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS lessons (
     mean DOUBLE,
     t_stat DOUBLE,
     p_adj DOUBLE,                   -- p-valor com correção para muitas comparações
-    weeks INTEGER,
+    days INTEGER,                   -- dias diferentes com casos (até 04/12/2026: semanas)
     status VARCHAR NOT NULL,        -- candidata | ativa | recusada | vencida
     created_at TIMESTAMP NOT NULL,
     updated_at TIMESTAMP NOT NULL,
@@ -176,9 +176,13 @@ class Fetch:
 
 
 LESSON_COLUMNS = (
-    "id", "rule", "dimension", "key", "direction", "n", "mean", "t_stat", "p_adj", "weeks",
+    "id", "rule", "dimension", "key", "direction", "n", "mean", "t_stat", "p_adj", "days",
     "status", "created_at", "updated_at", "valid_until",
 )  # fmt: skip
+
+# A memória aprende com o papel e com a reconstrução (mesmo código, mesmos dados, só que
+# medida depois). O acompanhamento contra o backtest continua só com o papel.
+MEMORY_MODES = ("paper", "replay")
 
 T = TypeVar("T")
 
@@ -199,6 +203,11 @@ class Journal:
     def __init__(self, con: duckdb.DuckDBPyConnection):
         self.con = con
         self.con.execute(SCHEMA)
+        # 04/12/2026: a régua das lições passou de semanas para dias
+        renamed = """SELECT 1 FROM duckdb_columns() WHERE database_name = current_database()
+                     AND table_name = 'lessons' AND column_name = 'weeks'"""
+        if self.con.execute(renamed).fetchone():
+            self.con.execute("ALTER TABLE lessons RENAME COLUMN weeks TO days")
 
     @classmethod
     def open(cls, path: Path, scratch: bool = False, wait_s: float = 120) -> Journal:
@@ -305,12 +314,14 @@ class Journal:
             table = self.con.execute(query, params or []).to_arrow_table()
         return pl.DataFrame(pl.from_arrow(table))
 
-    def outcomes(self, mode: str = "paper") -> pl.DataFrame:
+    def outcomes(self, mode: str | tuple[str, ...] = "paper") -> pl.DataFrame:
+        modes = (mode,) if isinstance(mode, str) else mode
+        marks = ", ".join("?" for _ in modes)
         return self._frame(
-            """SELECT o.*, d.exposure, d.created_at FROM outcomes o
+            f"""SELECT o.*, d.exposure, d.created_at, d.mode FROM outcomes o
                JOIN decisions d USING (strategy, ts)
-               WHERE d.mode = ? ORDER BY o.strategy, o.ts""",
-            [mode],
+               WHERE d.mode IN ({marks}) ORDER BY o.strategy, o.ts""",
+            list(modes),
         )
 
     def decisions(self, mode: str | None = "paper") -> pl.DataFrame:
@@ -395,11 +406,11 @@ class Journal:
     # memória do aprendizado
 
     def unrecorded_periods(self) -> pl.DataFrame:
-        """Períodos 'paper' já fechados cujo resultado por ativo ainda não foi gravado."""
+        """Períodos já fechados (papel e reconstrução) sem o resultado por ativo gravado."""
         return self._frame(
             """SELECT d.strategy, d.ts, d.horizon_h, o.gross, o.funding FROM decisions d
                JOIN outcomes o USING (strategy, ts)
-               WHERE d.mode = 'paper' AND o.gross IS NOT NULL AND NOT EXISTS (
+               WHERE d.mode IN ('paper', 'replay') AND o.gross IS NOT NULL AND NOT EXISTS (
                    SELECT 1 FROM asset_results a WHERE a.strategy = d.strategy AND a.ts = d.ts)
                AND EXISTS (SELECT 1 FROM positions p WHERE p.strategy = d.strategy
                            AND p.ts = d.ts AND p.weight != 0)
@@ -415,11 +426,14 @@ class Journal:
                 rows,
             )
 
-    def asset_results(self) -> pl.DataFrame:
+    def asset_results(self, modes: tuple[str, ...] = MEMORY_MODES) -> pl.DataFrame:
+        """Resultado por ativo dos períodos fechados; `mode` diz se foi papel ou reconstrução."""
+        marks = ", ".join("?" for _ in modes)
         return self._frame(
-            """SELECT a.*, d.exposure, d.horizon_h FROM asset_results a
-               JOIN decisions d USING (strategy, ts) WHERE d.mode = 'paper'
-               ORDER BY a.ts, a.strategy, a.symbol"""
+            f"""SELECT a.*, d.exposure, d.horizon_h, d.mode FROM asset_results a
+               JOIN decisions d USING (strategy, ts) WHERE d.mode IN ({marks})
+               ORDER BY a.ts, a.strategy, a.symbol""",
+            list(modes),
         )
 
     def write_cycle_report(

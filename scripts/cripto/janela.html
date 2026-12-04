@@ -551,8 +551,56 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .rel-mem-acoes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
 /* ---------- memória ---------- */
-.mem-palco { position: relative; height: clamp(320px, 58vh, 600px); margin: 0 12px; border-radius: var(--raio); overflow: hidden; touch-action: none;
-  background: radial-gradient(ellipse at 50% 45%, var(--superficie-2), var(--superficie) 72%); }
+.mem-palco { position: relative; height: clamp(360px, 62vh, 640px); margin: 0 12px; border-radius: var(--raio); overflow: hidden; touch-action: none;
+  background: radial-gradient(ellipse 60% 55% at 50% 46%, color-mix(in srgb, var(--serie) 16%, var(--superficie)), var(--superficie) 78%); }
+:root[data-theme="dark"] .mem-palco { background: radial-gradient(ellipse 62% 58% at 50% 46%, #0d2036, #0a1018 62%, #080b0f); }
+.mem-hud { position: absolute; inset: 14px 16px auto 16px; display: flex; justify-content: space-between; gap: 12px; pointer-events: none; flex-wrap: wrap; }
+.mem-hud-bloco { display: grid; gap: 2px; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--superficie) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--borda) 70%, transparent); backdrop-filter: blur(6px); min-width: 0; }
+.mem-hud-bloco span { font-size: 11px; color: var(--texto-3); letter-spacing: .02em; }
+.mem-hud-bloco b { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.mem-hud-bloco.direita { text-align: right; }
+.mem-medidor { display: block; height: 4px; width: 120px; margin-top: 4px; border-radius: 999px; background: var(--superficie-3); overflow: hidden; justify-self: end; }
+.mem-medidor > i { display: block; height: 100%; border-radius: inherit; background: var(--marca); }
+.mem-duas { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+.mem-grafico { padding: 0 16px 16px; }
+.mem-grafico + .mem-grafico { padding-top: 4px; }
+.mem-grafico h3 { margin: 0 4px 6px; font-size: 12.5px; font-weight: 600; color: var(--texto-2); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mem-grafico h3 small { font-weight: 500; color: var(--texto-3); font-size: 12px; }
+.mem-grafico svg { display: block; width: 100%; overflow: visible; }
+.mem-grafico .eixo { font-size: 10.5px; fill: var(--texto-3); font-variant-numeric: tabular-nums; }
+.mem-grafico .grade { stroke: var(--grafico-grade); stroke-width: 1; }
+.mem-grafico .area { fill: var(--serie-lavagem); }
+.mem-grafico .linha { fill: none; stroke: var(--serie); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.mem-grafico .linha.muda { stroke: var(--grafico-mudo); stroke-width: 1.5; }
+.mem-grafico .linha.forca { stroke: var(--marca-forte); }
+.mem-grafico .regua { stroke: var(--texto-3); stroke-width: 1.25; stroke-dasharray: 4 4; }
+.mem-grafico .papel { fill: var(--grafico-faixa); }
+.mem-grafico .mira { stroke: var(--texto-3); stroke-width: 1; }
+.mem-grafico .ponto { fill: var(--serie); stroke: var(--superficie); stroke-width: 2; }
+.mem-grafico .ponto.forca { fill: var(--marca-forte); }
+.mem-grafico .licao { fill: var(--marca); stroke: var(--superficie); stroke-width: 2; }
+.mem-grafico-legenda { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--texto-3); margin: 6px 4px 0; }
+.mem-grafico-legenda i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.mem-frase { margin: 0 20px 12px; font-size: 13.5px; color: var(--texto-2); line-height: 1.5; }
+.mem-frase b { color: var(--texto); font-weight: 600; }
+.mem-diario { list-style: none; margin: 0; padding: 0 20px 16px; display: grid; gap: 0; }
+.mem-dia { position: relative; padding: 10px 0 10px 22px; border-left: 2px solid var(--borda); margin-left: 5px;
+  animation: entra var(--dur) var(--curva-saida) backwards; animation-delay: calc(min(var(--i), 8) * 40ms); }
+.mem-dia::before { content: ''; position: absolute; left: -7px; top: 13px; width: 12px; height: 12px; border-radius: 50%; background: var(--superficie); border: 2px solid var(--grafico-mudo); }
+.mem-dia.ultimo::before { border-color: var(--marca); background: var(--marca); box-shadow: 0 0 0 4px color-mix(in srgb, var(--marca) 22%, transparent); }
+.mem-dia-topo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--texto-3); }
+.mem-dia-topo b { color: var(--texto); font-weight: 600; font-size: 13px; }
+.mem-dia ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.mem-dia li { font-size: 13px; color: var(--texto-2); display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+.mem-dia li::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--grafico-mudo); transform: translateY(-1px); }
+.mem-dia li.novo::before { background: var(--serie); }
+.mem-dia li.teste::before { background: var(--marca); }
+.mem-dia li.forte::before { background: var(--compra); }
+.mem-dia li.licao::before { background: var(--marca); box-shadow: 0 0 0 3px color-mix(in srgb, var(--marca) 30%, transparent); }
+.mem-dia li.licao { color: var(--texto); font-weight: 600; }
+@keyframes entra { from { opacity: 0; transform: translateY(6px); } }
+@media (max-width: 560px) { .mem-hud-bloco.direita { display: none; } }
 .mem-palco canvas { display: block; width: 100%; height: 100%; cursor: grab; }
 .mem-palco canvas.arrastando { cursor: grabbing; }
 .mem-palco canvas:focus-visible { outline: none; box-shadow: inset var(--anel); border-radius: var(--raio); }
@@ -751,16 +799,32 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
     <div class="avisos" id="mem-erro" role="alert"></div>
     <section class="resumo" id="mem-kpis" aria-label="A memória em números"></section>
     <section class="card" aria-labelledby="mem-titulo">
-      <div class="card-cabeca"><h2 id="mem-titulo">Mapa da memória</h2><p class="card-sub">Arraste para girar · role para aproximar · passe o mouse num ponto</p></div>
-      <div class="mem-palco"><canvas id="mem-canvas" tabindex="0" role="img" aria-label="Mapa da memória"></canvas><p class="mem-vazio" id="mem-vazio" hidden></p></div>
+      <div class="card-cabeca"><h2 id="mem-titulo">O cérebro da memória</h2><p class="card-sub">Arraste para girar · role para aproximar · passe o mouse num ponto</p></div>
+      <div class="mem-palco">
+        <canvas id="mem-canvas" tabindex="0" role="img" aria-label="Mapa da memória"></canvas>
+        <div class="mem-hud" id="mem-hud" aria-hidden="true"></div>
+        <p class="mem-vazio" id="mem-vazio" hidden></p>
+      </div>
       <div class="mem-legenda" aria-hidden="true">
-        <span><i class="mem-chave estrategia"></i>estratégia</span>
-        <span><i class="mem-chave tamanho"></i>tamanho: ciclos guardados</span>
+        <span><i class="mem-chave estrategia"></i>núcleo: estratégia</span>
+        <span><i class="mem-chave tamanho"></i>tamanho: ciclos estudados</span>
         <span><i class="mem-chave escala"></i>cor: perde · sem sinal · ganha</span>
         <span><i class="mem-chave anel"></i>anel: caminho até o teste</span>
         <span><i class="mem-chave licao"></i>lição</span>
+        <span>hemisfério esquerdo: moedas · direito: lados e horários · sinais correndo: ciclos ligando um ao outro</span>
       </div>
     </section>
+    <div class="mem-duas">
+      <section class="card" aria-labelledby="mem-int-titulo">
+        <div class="card-cabeca"><h2 id="mem-int-titulo">A inteligência dela, ciclo a ciclo</h2><p class="card-sub" id="mem-int-sub"></p></div>
+        <p class="mem-frase" id="mem-frase"></p>
+        <div id="mem-graficos"></div>
+      </section>
+      <section class="card" aria-labelledby="mem-diario-titulo">
+        <div class="card-cabeca"><h2 id="mem-diario-titulo">O que ela aprendeu em cada relatório</h2><p class="card-sub">do mais novo para o mais antigo</p></div>
+        <div id="mem-diario"></div>
+      </section>
+    </div>
     <section class="card" aria-labelledby="mem-lista-titulo">
       <div class="card-cabeca"><h2 id="mem-lista-titulo">Em observação</h2><p class="card-sub" id="mem-lista-sub"></p></div>
       <div id="mem-lista"></div>
@@ -773,7 +837,9 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
         <li>Cada <b>ponto</b> é um grupo que a memória testa: o lado de uma estratégia (compras ou vendas), um horário de rebalanceamento ou uma moeda. As <b>ligações</b> saem das estratégias; as das moedas engrossam com mais ciclos.</li>
         <li>A <b>cor</b> mostra a força da evidência, não só o sinal: cinza é ruído; verde ou vermelho forte é um grupo que ganha ou perde com consistência.</li>
         <li>O <b>anel</b> enche até o grupo ter 10 ciclos em 3 dias. Aí ele é testado (teste t com correção para muitas comparações). Se passar, vira <b>lição candidata</b> e o ponto acende.</li>
-        <li>Ainda não há rede neural em cripto: as decisões são as regras da carteira. O mapa é o que o sistema observou de fato, ciclo a ciclo. Uma lição, mesmo aprovada, é só um alerta: não muda a decisão.</li>
+        <li>A <b>curva da inteligência</b> refaz a memória ciclo a ciclo: em cada data, quantos grupos ela já conseguia julgar (10+ ciclos em 3+ dias) e quão perto o padrão mais forte estava da régua. Quando ele passa de 100% da régua (e dos outros testes), vira lição. A régua sobe quando há mais grupos, para o acaso não virar lição.</li>
+        <li>O <b>diário</b> mostra, para cada relatório, os ciclos que entraram, os grupos novos, os que começaram a ser testados e quem ganhou ou perdeu força.</li>
+        <li>Ainda não há rede neural em cripto: as decisões são as regras da carteira. O cérebro é o desenho do que o sistema observou de fato, ciclo a ciclo. Uma lição, mesmo aprovada, é só um alerta: não muda a decisão.</li>
       </ol>
     </details>
   </div>
@@ -2179,8 +2245,8 @@ $('rel-atualizar').addEventListener('click', () => carregaRelatorio(true));
 // ---------- memória: grafo 3D em canvas, sem biblioteca ----------
 const MEM_MS = 60000;
 const REDUZ = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const mem = {dados: null, timer: null, okEm: 0, pos: new Map(), nasceu: new Map(), proj: [], yaw: 0.7, pitch: -0.35,
-  zoom: 1, arrasto: null, sobre: null, raf: 0, ultimo: 0, cores: null, iniciais: new Set()};
+const mem = {dados: null, timer: null, okEm: 0, pos: new Map(), nasceu: new Map(), proj: [], yaw: 0.35, pitch: -0.2, osc: 0,
+  zoom: 1, arrasto: null, sobre: null, raf: 0, ultimo: 0, cores: null, iniciais: new Set(), nuvem: null, disparo: -1e9, ciclos: null};
 
 async function carregaMemoria() {
   let erro = null;
@@ -2198,31 +2264,69 @@ function hash01(texto) {  // posição estável: uma moeda nova não embaralha a
   for (const c of texto) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); }
   return ((x >>> 0) % 100003) / 100003;
 }
+// a forma do cérebro (x: frente/trás, y: cima/baixo, z: esquerda/direita)
+function semente(n) { return () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; }; }
+const giro = (ux, uy, uz) => Math.sin(13 * ux + 4 * Math.sin(5 * uz) + 3 * uy) * Math.sin(10 * uy + 3 * Math.sin(6 * ux)) + 0.55 * Math.sin(16 * uz + 5 * uy + 2 * ux);
+function cortex(ux, uy, uz) {  // ponto do córtex na direção (ux, uy, uz), já normalizada
+  const a = 1.32, b = 0.98, c = 1.06;
+  let r = 1 / Math.hypot(ux / a, uy / b, uz / c);
+  r *= 1 + 0.035 * giro(ux, uy, uz);  // os giros saltam, os sulcos afundam
+  let x = ux * r, y = uy * r, z = uz * r;
+  if (y < 0) y *= 0.62;  // a base é achatada
+  z *= 1 - 0.12 * Math.max(0, x / a);  // a frente afina
+  y -= 0.34 * Math.exp(-(((x - 0.15) / 0.5) ** 2)) * Math.max(0, Math.abs(uz) - 0.35) * (uy < 0.2 ? 1 : 0.3);  // lobos temporais
+  if (y > 0) {  // a fissura entre os hemisférios
+    const k = Math.exp(-((z / 0.14) ** 2));
+    y -= 0.2 * k * y; z += Math.sign(z || 1) * 0.045 * k;
+  }
+  return [x, y, z];
+}
+function nuvemCerebro() {
+  const r = semente(7), pts = [];
+  const dir = () => { for (;;) { const v = [r() * 2 - 1, r() * 2 - 1, r() * 2 - 1], m = Math.hypot(...v); if (m > 0.05 && m <= 1) return v.map((x) => x / m); } };
+  const sulco = (x, y, z) =>  // os sulcos que fazem um cérebro parecer um cérebro
+    (Math.abs(z) > 0.3 && x > -0.45 && x < 0.95 && Math.abs(y - (-0.16 + 0.3 * (0.35 - x))) < 0.055)  // lateral (Sylvius)
+    || (y > -0.05 && Math.abs(x - (0.02 + 0.22 * y)) < 0.035)  // central
+    || (y > 0 && Math.abs(z) < 0.05);  // entre os hemisférios
+  for (let i = 0; i < 3000; i++) {
+    const u = dir(), [x, y, z] = cortex(...u), fundo = sulco(x, y, z);
+    pts.push([x * (fundo ? 0.96 : 1), y * (fundo ? 0.96 : 1), z * (fundo ? 0.96 : 1), !fundo && giro(...u) > 0.1 ? 1 : 0, ...u]);  // 1 = em cima de um giro
+  }
+  for (let i = 0; i < 420; i++) {  // o cerebelo, com as folhas em faixas
+    const [ux, uy, uz] = dir(), w = Math.sin(40 * uy), f = 1 + 0.06 * w;
+    pts.push([-0.96 + ux * 0.42 * f, -0.5 + uy * 0.27 * f, uz * 0.72 * f, w > 0.2 ? 1 : 0, ux, uy, uz]);
+  }
+  for (let i = 0; i < 140; i++) {  // o tronco
+    const a = r() * 2 * Math.PI, y = -0.42 - r() * 0.62;
+    pts.push([-0.42 + 0.13 * Math.cos(a) + (y + 0.42) * 0.22, y, 0.13 * Math.sin(a), 0, Math.cos(a), 0, Math.sin(a)]);
+  }
+  const fios = new Set(), N = 1500;  // a teia: cada ponto do córtex liga aos 2 vizinhos mais perto
+  for (let i = 0; i < N; i++) {
+    let d1 = Infinity, j1 = -1, d2 = Infinity, j2 = -1;
+    for (let j = 0; j < N; j++) {
+      if (i === j) continue;
+      const dd = (pts[i][0] - pts[j][0]) ** 2 + (pts[i][1] - pts[j][1]) ** 2 + (pts[i][2] - pts[j][2]) ** 2;
+      if (dd < d1) { d2 = d1; j2 = j1; d1 = dd; j1 = j; } else if (dd < d2) { d2 = dd; j2 = j; }
+    }
+    for (const [dd, j] of [[d1, j1], [d2, j2]]) if (j >= 0 && dd < 0.05 && pts[i][3] && pts[j][3]) fios.add(i < j ? i * 4096 + j : j * 4096 + i);
+  }
+  return {pts, fios: [...fios].map((k) => [Math.floor(k / 4096), k % 4096])};
+}
 function posicionaMemoria(d) {
   const est = d.nos.filter((n) => n.tipo === 'estrategia');
-  const angulo = new Map(est.map((n, i) => [n.rotulo, (i / est.length) * 2 * Math.PI + 0.4]));
-  const horas = {};
+  const xs = new Map(est.map((n, i) => [n.rotulo, est.length > 1 ? 0.5 - i / (est.length - 1) : 0]));  // da frente para trás
   for (const n of d.nos) {
     if (mem.pos.has(n.id)) continue;
-    let p;
-    if (n.tipo === 'estrategia') {
-      const a = angulo.get(n.rotulo);
-      p = [0.34 * Math.cos(a), 0, 0.34 * Math.sin(a)];
-    } else if (n.tipo === 'moeda') {
-      const t = hash01(n.id) * 2 * Math.PI, y = (hash01(n.id + '#') * 2 - 1) * 0.72, r = Math.sqrt(1 - y * y);
-      p = [1.18 * r * Math.cos(t), 1.18 * y, 1.18 * r * Math.sin(t)];
-    } else {
-      const a0 = angulo.get(n.estrategia) ?? 0;
-      if (n.tipo === 'estrategia_lado') {
-        const a = a0 + (n.rotulo === 'compras' ? 0.42 : -0.42);
-        p = [0.66 * Math.cos(a), n.rotulo === 'compras' ? 0.36 : -0.36, 0.66 * Math.sin(a)];
-      } else {
-        const k = horas[n.estrategia] = (horas[n.estrategia] ?? -1) + 1;
-        const a = a0 + (k - 1) * 0.36;
-        p = [0.78 * Math.cos(a), -0.06 + 0.12 * (k % 2), 0.78 * Math.sin(a)];
-      }
+    if (n.tipo === 'estrategia') { mem.pos.set(n.id, [xs.get(n.rotulo), 0.1, 0]); continue; }
+    const h1 = hash01(n.id), h2 = hash01(n.id + '#'), h3 = hash01(n.id + '$');
+    let u;
+    if (n.tipo === 'moeda') u = [h1 * 1.9 - 0.95, h2 * 1.3 - 0.5, -(0.4 + 0.55 * h3)];  // hemisfério esquerdo
+    else {  // hemisfério direito, perto da estratégia
+      const x0 = xs.get(n.estrategia) ?? 0;
+      u = [x0 * 1.4 + (h1 - 0.5) * 0.45, n.tipo === 'estrategia_lado' ? 0.7 + 0.25 * h2 : 0.05 + 0.4 * h2, 0.5 + 0.4 * h3];
     }
-    mem.pos.set(n.id, p);
+    const m = Math.hypot(...u);
+    mem.pos.set(n.id, cortex(...u.map((x) => x / m)).map((x) => x * 0.98));  // na superfície, como neurônios acesos
   }
 }
 
@@ -2232,14 +2336,21 @@ function renderMemoria(d) {
     if (!mem.nasceu.has(n.id)) mem.nasceu.set(n.id, REDUZ ? -1e9 : agora + (primeira ? Math.min(i, 60) * 18 : 0));
   });
   if (primeira) mem.iniciais = new Set(d.nos.map((n) => n.id));  // o anel de novidade é só para o que chegar depois
+  if (mem.ciclos != null && d.periodos > mem.ciclos) mem.disparo = agora;  // ciclo novo: uma onda atravessa o cérebro
+  mem.ciclos = d.periodos;
   mem.dados = d;
   posicionaMemoria(d);
   const grupos = d.nos.filter((n) => n.tipo !== 'estrategia');
   const kpi = (rotulo, valor, sub) => h('div', {class: 'kpi'}, h('span', {class: 'kpi-rotulo'}, rotulo), h('span', {class: 'kpi-valor num'}, String(valor)), h('span', {class: 'kpi-sub'}, sub));
+  const forte = d.crescimento.serie.at(-1)?.forte;
   $('mem-kpis').replaceChildren(
-    kpi('Ciclos guardados', d.periodos, d.ultimo ? `${origemCiclos(d)} · o último começou ${fmt.diaHora(d.ultimo)}` : 'a tarefa do relatório grava às 05:30, 13:30 e 21:30'),
-    kpi('Grupos observados', grupos.length, `${d.grupos_testados} já com ${d.minimo}+ ciclos, testados`),
+    kpi('Ciclos estudados', d.periodos, d.ultimo ? `${origemCiclos(d)} · o último começou ${fmt.diaHora(d.ultimo)}` : 'a tarefa do relatório grava às 05:30, 13:30 e 21:30'),
+    kpi('Grupos que já consegue julgar', d.grupos_testados, `de ${grupos.length} que ela já viu · ${d.minimo}+ ciclos em ${d.dias_min}+ dias`),
+    kpi('Mais perto de virar lição', forte ? `${Math.round(forte.perto * 100)}%` : '—', forte ? `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'}): t ${fmt.fixo(forte.t, 2)} de ${fmt.fixo(forte.regua, 2)} da régua` : 'nenhum grupo testável ainda'),
     kpi('Lições', d.licoes, d.licoes ? 'esperam a sua decisão: cripto licoes' : `${d.minimo} ciclos em ${d.dias_min}+ dias e passar no teste`));
+  memHud(d, forte);
+  memInteligencia(d.crescimento);
+  memDiario(d.crescimento.diario);
   const vazio = $('mem-vazio');
   vazio.hidden = d.periodos > 0;
   vazio.textContent = 'Ainda vazia: só as estratégias. A cada ciclo fechado entram as moedas, os lados e os horários.';
@@ -2249,6 +2360,138 @@ function renderMemoria(d) {
 }
 const origemCiclos = (m) => `${m.papel} em papel, ${m.reconstrucao} ${m.reconstrucao === 1 ? 'reconstruído' : 'reconstruídos'}`;
 const est3 = (d) => d.nos.filter((n) => n.tipo === 'estrategia').length;
+
+function memHud(d, forte) {
+  const bloco = (cls, ...filhos) => h('div', {class: `mem-hud-bloco ${cls}`}, ...filhos);
+  const ultimo = d.crescimento.diario[0];
+  $('mem-hud').replaceChildren(
+    bloco('', h('span', {}, 'ESTUDOU'), h('b', {}, `${d.periodos} ciclos · julga ${d.grupos_testados} grupos`),
+      h('span', {}, ultimo ? `último relatório: ${fmt.diaHora(ultimo.em)}` : 'esperando o 1º relatório')),
+    forte ? bloco('direita', h('span', {}, 'MAIS PERTO DE UMA LIÇÃO'), h('b', {}, `${forte.texto} · ${Math.round(forte.perto * 100)}% da régua`),
+      h('span', {class: 'mem-medidor'}, h('i', {style: `width:${Math.min(100, forte.perto * 100)}%`}))) : null);
+}
+
+// a curva: quantos grupos ela já julga e quão perto o mais forte está da régua
+function memInteligencia(c) {
+  const box = $('mem-graficos'), v = c.serie;
+  if (!v.length) {
+    $('mem-frase').textContent = 'Ainda sem ciclos fechados: a curva começa no 1º relatório.';
+    $('mem-int-sub').textContent = ''; box.replaceChildren(); return;
+  }
+  const ult = v.at(-1), ini = v[0], p0 = v.findIndex((x) => x.papel > 0);
+  const semana = v.filter((x) => x.em >= ult.em - 7 * 864e5)[0];
+  $('mem-int-sub').textContent = `${v.length} relatórios refeitos, de ${fmt.dia(ini.em)} a ${fmt.dia(ult.em)}`;
+  const ganho = ult.testados - semana.testados;
+  $('mem-frase').replaceChildren(
+    'Hoje ela julga ', h('b', {}, `${ult.testados} grupos`), ` com ${ult.ciclos} ciclos estudados`,
+    ganho > 0 ? `, ${ganho} a mais que há uma semana. ` : '. ',
+    ult.forte ? h('span', {}, 'O padrão mais forte, ', h('b', {}, ult.forte.texto), `, está em ${Math.round(ult.forte.perto * 100)}% da régua`, ult.licoes ? '.' : ': nenhuma lição ainda.') : 'Nenhum grupo testável ainda.');
+  const W = Math.max(280, box.clientWidth - 32), H1 = 150, H2 = 110, E = 34, D = 8;
+  const t0 = ini.em, t1 = Math.max(ult.em, t0 + 1), X = (t) => E + (t - t0) / (t1 - t0) * (W - E - D);
+  const graficos = [];
+  const eixoX = (svg, H) => {
+    const n = Math.max(2, Math.min(6, Math.floor(W / 110)));
+    for (let i = 0; i < n; i++) {
+      const t = t0 + (t1 - t0) * i / (n - 1);
+      svg.append(sv('text', {class: 'eixo', x: X(t), y: H - 2, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}, fmt.dia(t)));
+    }
+  };
+  const faixaPapel = (svg, H) => {
+    if (p0 < 0) return;
+    const x = X(v[Math.max(0, p0 - 1)].em);
+    svg.append(sv('rect', {class: 'papel', x, y: 4, width: Math.max(2, W - D - x), height: H - 26}));
+    svg.append(sv('text', {class: 'eixo', x: W - D - 3, y: H - 26, 'text-anchor': 'end'}, 'papel'));
+  };
+  // 1) grupos que ela julga (e os que já viu)
+  {
+    const H = H1, base = H - 20, topo = 8, max = Math.max(5, ...v.map((x) => x.observados));
+    const Y = (y) => base - y / max * (base - topo);
+    const svg = sv('svg', {viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': `Grupos que a memória já julga: de ${ini.testados} para ${ult.testados}`});
+    faixaPapel(svg, H);
+    for (const y of [0, Math.round(max / 2), max]) {
+      svg.append(sv('line', {class: 'grade', x1: E, x2: W - D, y1: Y(y), y2: Y(y)}));
+      svg.append(sv('text', {class: 'eixo', x: E - 6, y: Y(y) + 3.5, 'text-anchor': 'end'}, String(y)));
+    }
+    const caminho = (k) => v.map((x, i) => `${i ? 'L' : 'M'}${X(x.em).toFixed(1)},${Y(x[k]).toFixed(1)}`).join('');
+    svg.append(sv('path', {class: 'area', d: `${caminho('testados')}L${X(ult.em)},${base}L${X(ini.em)},${base}Z`}));
+    svg.append(sv('path', {class: 'linha muda', d: caminho('observados')}));
+    const linha = sv('path', {class: 'linha', d: caminho('testados')});
+    svg.append(linha);
+    v.forEach((x, i) => { if (x.licoes > (v[i - 1]?.licoes ?? 0)) svg.append(sv('circle', {class: 'licao', cx: X(x.em), cy: Y(x.testados), r: 5})); });
+    eixoX(svg, H);
+    graficos.push({svg, H, base, topo, Y, k: 'testados', titulo: 'Grupos que ela já consegue julgar', legenda: [['var(--serie)', 'julga (10+ ciclos em 3+ dias)'], ['var(--grafico-mudo)', 'já viu']]});
+    if (!REDUZ && !mem.curvaFeita) {  // a curva se desenha, só na 1ª vez
+      mem.curvaFeita = true;
+      const L = linha.getTotalLength?.() || 0;
+      linha.style.strokeDasharray = L; linha.style.strokeDashoffset = L;
+      linha.animate([{strokeDashoffset: L}, {strokeDashoffset: 0}], {duration: 900, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards'});
+    }
+  }
+  // 2) o padrão mais forte contra a régua (100% = vira lição, se passar nos outros testes)
+  {
+    const H = H2, base = H - 20, topo = 8, max = Math.max(110, ...v.map((x) => (x.forte?.perto ?? 0) * 100));
+    const Y = (y) => base - y / max * (base - topo);
+    const svg = sv('svg', {viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': `O padrão mais forte está em ${ult.forte ? Math.round(ult.forte.perto * 100) : 0}% da régua`});
+    faixaPapel(svg, H);
+    for (const y of [0, 50]) {
+      svg.append(sv('line', {class: 'grade', x1: E, x2: W - D, y1: Y(y), y2: Y(y)}));
+      svg.append(sv('text', {class: 'eixo', x: E - 6, y: Y(y) + 3.5, 'text-anchor': 'end'}, `${y}%`));
+    }
+    svg.append(sv('line', {class: 'regua', x1: E, x2: W - D, y1: Y(100), y2: Y(100)}));
+    svg.append(sv('text', {class: 'eixo', x: E - 6, y: Y(100) + 3.5, 'text-anchor': 'end'}, '100%'));
+    svg.append(sv('text', {class: 'eixo', x: E + 4, y: Y(100) - 5}, 'régua: daqui para cima vira lição'));
+    const pts = v.map((x) => [X(x.em), Y((x.forte?.perto ?? 0) * 100)]);
+    svg.append(sv('path', {class: 'linha forca', d: pts.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join('')}));
+    eixoX(svg, H);
+    graficos.push({svg, H, base, topo, Y, k: 'forca', titulo: 'O padrão mais forte, em % da régua', legenda: [['var(--marca-forte)', 'o grupo mais perto da régua em cada relatório'], ['var(--texto-3)', 'régua (tracejada)']]});
+  }
+  // mira e dica, nos dois gráficos ao mesmo tempo
+  const miras = graficos.map((g) => {
+    const linha = sv('line', {class: 'mira', y1: g.topo, y2: g.base, visibility: 'hidden'});
+    const ponto = sv('circle', {class: `ponto${g.k === 'forca' ? ' forca' : ''}`, r: 4, visibility: 'hidden'});
+    g.svg.append(linha, ponto);
+    return {g, linha, ponto};
+  });
+  const valor = (x, k) => k === 'testados' ? x.testados : (x.forte?.perto ?? 0) * 100;
+  const mostra = (ev, svg) => {
+    const caixa = svg.getBoundingClientRect(), px = (ev.clientX - caixa.left) * W / caixa.width;
+    let i = 0, melhor = Infinity;
+    v.forEach((x, j) => { const dd = Math.abs(X(x.em) - px); if (dd < melhor) { melhor = dd; i = j; } });
+    const x = v[i];
+    for (const {g, linha, ponto} of miras) {
+      linha.setAttribute('x1', X(x.em)); linha.setAttribute('x2', X(x.em)); linha.setAttribute('visibility', 'visible');
+      ponto.setAttribute('cx', X(x.em)); ponto.setAttribute('cy', g.Y(valor(x, g.k))); ponto.setAttribute('visibility', 'visible');
+    }
+    mostraDica(ev.clientX, ev.clientY, [h('strong', {}, `Relatório de ${fmt.diaHora(x.em)}`),
+      h('div', {}, `${x.ciclos} ciclos estudados (${x.papel} em papel)`),
+      h('div', {}, `Julga ${x.testados} de ${x.observados} grupos vistos`),
+      x.forte ? h('div', {}, `Mais forte: ${x.forte.texto}, ${Math.round(x.forte.perto * 100)}% da régua (t ${fmt.fixo(x.forte.t, 2)} de ${fmt.fixo(x.forte.regua, 2)})`) : null,
+      h('div', {}, x.licoes ? `${x.licoes} ${x.licoes === 1 ? 'lição' : 'lições'}` : 'Nenhuma lição')].filter(Boolean));
+  };
+  const some = () => { for (const {linha, ponto} of miras) { linha.setAttribute('visibility', 'hidden'); ponto.setAttribute('visibility', 'hidden'); } escondeDica(); };
+  box.replaceChildren(...graficos.map((g) => {
+    g.svg.addEventListener('pointermove', (ev) => mostra(ev, g.svg));
+    g.svg.addEventListener('pointerleave', some);
+    return h('div', {class: 'mem-grafico'}, h('h3', {}, g.titulo, g.k === 'testados' ? h('small', {}, `${ini.testados} → ${ult.testados}`) : null), g.svg,
+      h('div', {class: 'mem-grafico-legenda'}, ...g.legenda.map(([cor, texto]) => h('span', {}, h('i', {style: `background:${cor}`}), texto))));
+  }));
+}
+let memLargura = 0;
+new ResizeObserver(() => {
+  const w = $('mem-graficos').clientWidth;
+  if (mem.dados && w && Math.abs(w - memLargura) > 8) { memLargura = w; memInteligencia(mem.dados.crescimento); }
+}).observe($('mem-graficos'));
+
+function memDiario(diario) {
+  if (!diario.length) { $('mem-diario').replaceChildren(h('p', {class: 'rel-nada', style: 'padding:0 20px 18px'}, 'O diário começa no 1º relatório com ciclo fechado.')); return; }
+  const dia = (e, i) => h('li', {class: `mem-dia${i === 0 ? ' ultimo' : ''}`, style: `--i:${i}`},
+    h('div', {class: 'mem-dia-topo'}, h('b', {}, i === 0 ? `Último relatório · ${fmt.diaHora(e.em)}` : `Relatório de ${fmt.diaHora(e.em)}`),
+      h('span', {class: 'pilula mini apagado'}, e.papel ? 'papel' : 'reconstruído')),
+    h('ul', {}, ...e.itens.map((x) => h('li', {class: x.tipo}, x.texto))));
+  const topo = diario.slice(0, 4), resto = diario.slice(4);
+  $('mem-diario').replaceChildren(h('ol', {class: 'mem-diario'}, ...topo.map(dia)),
+    resto.length ? h('details', {class: 'mem-mais'}, h('summary', {}, `Ver os ${resto.length} relatórios anteriores`), h('ol', {class: 'mem-diario', style: 'padding:8px 0 0'}, ...resto.map((e, i) => dia(e, i + 4)))) : null);
+}
 
 function tituloGrupo(n) {
   if (n.tipo === 'moeda') return `${n.rotulo} · todas as estratégias`;
@@ -2296,11 +2539,11 @@ const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a
 const mistura = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
 function corNo(n, c) {  // diverge pela força da evidência (t): cinza é ruído, cor forte é consistente
   if (n.tipo === 'estrategia') return c.serie;
-  const t = Math.max(-1, Math.min(1, (n.t || 0) / 3));
-  return mistura(c.neutro, t >= 0 ? c.ganha : c.perde, Math.abs(t));
+  const t = Math.max(-1, Math.min(1, (n.t || 0) / 3)), base = mistura(c.neutro, c.serie, 0.45);  // sem sinal: some no cérebro
+  return mistura(base, t >= 0 ? c.ganha : c.perde, Math.abs(t));
 }
 const corCss = (n) => rgba(corNo(n, coresMemoria()), 1);
-const raioNo = (n) => n.tipo === 'estrategia' ? 12 : Math.min(17, 3.5 + 2.1 * Math.sqrt(n.n || 0));
+const raioNo = (n) => n.tipo === 'estrategia' ? 8 : Math.min(7, 2 + 0.6 * Math.sqrt(n.n || 0));
 const suave = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
 
 function memAnimar() { if (!mem.raf && !$('vista-memoria').hidden) { mem.ultimo = 0; mem.raf = requestAnimationFrame(memQuadro); } }
@@ -2310,7 +2553,7 @@ function memQuadro(t) {
   if ($('vista-memoria').hidden || !mem.dados) return;
   const dt = mem.ultimo ? Math.min(0.06, (t - mem.ultimo) / 1000) : 0;
   mem.ultimo = t;
-  if (!mem.arrasto && !REDUZ && !document.hidden) mem.yaw += dt * 0.12;  // gira devagar sozinho
+  if (!mem.arrasto && !REDUZ && !document.hidden) mem.osc += dt * 0.22;  // balança devagar, sempre mostrando o perfil
   desenhaMemoria(t);
   mem.raf = requestAnimationFrame(memQuadro);
 }
@@ -2319,62 +2562,113 @@ function desenhaMemoria(t) {
   const cv = $('mem-canvas'), W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
   if (!W || !H) return;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-  const g = cv.getContext('2d'), c = coresMemoria(), d = mem.dados;
+  const g = cv.getContext('2d'), c = coresMemoria(), d = mem.dados, escuro = c.tema === 'dark';
+  mem.nuvem ??= nuvemCerebro();
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, W, H);
-  const cy = Math.cos(mem.yaw), sy = Math.sin(mem.yaw), cp = Math.cos(mem.pitch), sp = Math.sin(mem.pitch);
-  const escala = Math.min(W * 0.62, H) * 0.36 * mem.zoom, cam = 3.4;
+  const yaw = mem.yaw + 0.6 * Math.sin(mem.osc);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(mem.pitch), sp = Math.sin(mem.pitch);
+  const escala = Math.min(W * 0.31, H * 0.4) * mem.zoom, cam = 3.6, oy = H * 0.47;  // o cérebro inteiro cabe, com o tronco
+  const projeta = (x, y, z) => {
+    const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+    const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp, f = cam / (cam + z2);
+    return [W / 2 + x1 * f * escala, oy - y2 * f * escala, z2, f];
+  };
+  const perto = (z) => Math.max(0, Math.min(1, (1.4 - z) / 2.8));
+  // a onda de atividade: um brilho que passa devagar; num ciclo novo, uma onda forte de frente a trás
+  const k = (t - mem.disparo) / 1800, onda = (x) => (REDUZ ? 0.5 : 0.5 + 0.5 * Math.sin(t / 1100 - x * 2.6))
+    + (k >= 0 && k < 1 ? 1.6 * Math.exp(-(((x - (1.5 - 3 * k)) / 0.28) ** 2)) * (1 - k) : 0);
+  if (escuro) g.globalCompositeOperation = 'lighter';
+  // a teia do córtex
+  const P = mem.nuvem.pts.map(([x, y, z, gi, nx, ny, nz]) => {
+    const z1 = nx * sy + nz * cy, borda = 1 - Math.abs(ny * sp + z1 * cp);  // normal de lado para a câmera: é a silhueta
+    return [...projeta(x, y, z), onda(x), gi, borda * borda];
+  });
+  const niveis = [[], [], []];
+  for (const [i, j] of mem.nuvem.fios) {
+    const a = P[i], b = P[j], q = perto((a[2] + b[2]) / 2);
+    niveis[q < 0.33 ? 0 : q < 0.66 ? 1 : 2].push(a, b);
+  }
+  g.lineWidth = 0.7;
+  niveis.forEach((ls, n) => {
+    g.strokeStyle = rgba(c.serie, (escuro ? 0.05 : 0.07) + n * (escuro ? 0.06 : 0.06));
+    g.beginPath();
+    for (let i = 0; i < ls.length; i += 2) { g.moveTo(ls[i][0], ls[i][1]); g.lineTo(ls[i + 1][0], ls[i + 1][1]); }
+    g.stroke();
+  });
+  // os neurônios do córtex: pontos que acendem com a onda
+  const pontos = [[], [], [], [], []];
+  for (const q of P) pontos[Math.max(0, Math.min(4, Math.floor(perto(q[2]) * 1.2 + q[4] * 0.6 + q[5] * 1.1 + q[6] * 2.2 - 0.4)))].push(q);
+  pontos.forEach((ls, n) => {
+    g.fillStyle = rgba(n >= 3 ? mistura(c.serie, [255, 255, 255], escuro ? (n - 2) * 0.28 : 0) : c.serie, (escuro ? 0.12 : 0.12) + n * (escuro ? 0.2 : 0.16));
+    g.beginPath();
+    for (const q of ls) { const r = (0.55 + n * 0.3) * q[3]; g.moveTo(q[0] + r, q[1]); g.arc(q[0], q[1], r, 0, 6.2832); }
+    g.fill();
+  });
+  // os grupos e as estratégias
   const proj = new Map();
   for (const n of d.nos) {
-    const [x, y, z] = mem.pos.get(n.id);
-    const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
-    const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
-    const f = cam / (cam + z2);
-    proj.set(n.id, {n, x: W / 2 + x1 * f * escala, y: H / 2 - y2 * f * escala, z: z2, f,
-      perto: Math.max(0, Math.min(1, (1.3 - z2) / 2.6)), cresce: suave((t - mem.nasceu.get(n.id)) / 650)});
+    const [x, y, z] = mem.pos.get(n.id), [px, py, pz, f] = projeta(x, y, z);
+    proj.set(n.id, {n, x: px, y: py, z: pz, f, perto: perto(pz), cresce: suave((t - mem.nasceu.get(n.id)) / 650), p3: [x, y, z]});
   }
-  // ligações, de trás para a frente
-  const ls = d.ligacoes.map((l) => ({l, a: proj.get(l.de), b: proj.get(l.para)})).filter((x) => x.a && x.b)
-    .sort((p, q) => (q.a.z + q.b.z) - (p.a.z + p.b.z));
+  // as fibras: curvas da estratégia até o grupo, com sinais correndo (mais ciclos, mais sinais)
   g.lineCap = 'round';
-  for (const {l, a, b} of ls) {
-    const k = b.cresce;
-    if (k <= 0) continue;
-    const forca = Math.min(1, Math.sqrt(l.n) / 4), perto = (a.perto + b.perto) / 2;
+  const fibras = d.ligacoes.map((l) => ({l, a: proj.get(l.de), b: proj.get(l.para)})).filter((x) => x.a && x.b);
+  for (const {l, a, b} of fibras) {
+    const kk = b.cresce;
+    if (kk <= 0) continue;
+    const m = a.p3.map((v, i) => (v + b.p3[i]) / 2 * 1.18 + (i === 1 ? 0.18 : 0)), [mx, my] = projeta(...m);
+    const forca = Math.min(1, Math.sqrt(l.n) / 5), q = (a.perto + b.perto) / 2;
     const cor = l.media > 0 ? c.ganha : l.media < 0 ? c.perde : c.neutro;
     const foco = mem.sobre && (mem.sobre === l.de || mem.sobre === l.para);
-    g.strokeStyle = rgba(foco ? cor : mistura(c.neutro, cor, 0.55), (foco ? 0.85 : 0.1 + 0.32 * forca) * (0.35 + 0.65 * perto));
-    g.lineWidth = (0.6 + 0.55 * Math.sqrt(l.n)) * (a.f + b.f) / 2;
-    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k); g.stroke();
+    g.strokeStyle = rgba(foco ? cor : mistura(c.serie, cor, 0.35), (foco ? 0.9 : (escuro ? 0.05 : 0.08) + 0.2 * forca) * (0.35 + 0.65 * q) * kk);
+    g.lineWidth = (0.5 + 0.45 * Math.sqrt(l.n)) * (a.f + b.f) / 2;
+    g.beginPath(); g.moveTo(a.x, a.y); g.quadraticCurveTo(mx, my, b.x, b.y); g.stroke();
+    if (REDUZ || kk < 1) continue;
+    const pulsos = l.n >= 40 ? 3 : l.n >= 12 ? 2 : 1, vel = 0.00018 + 0.00005 * hash01(l.de + l.para);
+    for (let s = 0; s < pulsos; s++) {
+      const u = (t * vel + hash01(l.para + l.de + s) + s / pulsos) % 1, w = 1 - u;
+      const px = w * w * a.x + 2 * w * u * mx + u * u * b.x, py = w * w * a.y + 2 * w * u * my + u * u * b.y;
+      const r = (1.4 + 1.6 * forca) * (a.f + b.f) / 2, brilho = (foco ? 1 : 0.55 + 0.45 * q) * Math.sin(Math.PI * u);
+      const gr = g.createRadialGradient(px, py, 0, px, py, r * 4);
+      gr.addColorStop(0, rgba(escuro ? mistura(cor, [255, 255, 255], 0.5) : cor, 0.95 * brilho)); gr.addColorStop(0.35, rgba(cor, 0.35 * brilho)); gr.addColorStop(1, rgba(cor, 0));
+      g.fillStyle = gr; g.beginPath(); g.arc(px, py, r * 4, 0, 2 * Math.PI); g.fill();
+    }
   }
-  // pontos, de trás para a frente
+  g.globalCompositeOperation = 'source-over';
   const ps = [...proj.values()].sort((p, q) => q.z - p.z);
-  for (const p of ps) desenhaNo(g, p, c, d, t);
-  // rótulos: as estratégias sempre; os maiores grupos e o ponto sob o mouse
+  for (const p of ps) desenhaNo(g, p, c, d, t, escuro);
+  // rótulos: as estratégias sempre; as maiores moedas, as lições e o ponto sob o mouse
   g.textAlign = 'center'; g.textBaseline = 'top';
-  const maiores = new Set(ps.filter((p) => p.n.tipo === 'moeda').sort((p, q) => q.n.n - p.n.n).slice(0, 4).map((p) => p.n.id));  // poucos rótulos: o centro não embola
+  const maiores = new Set(ps.filter((p) => p.n.tipo === 'moeda').sort((p, q) => q.n.n - p.n.n).slice(0, 4).map((p) => p.n.id));
   for (const p of ps) {
     const n = p.n, sob = mem.sobre === n.id;
-    if (n.tipo !== 'estrategia' && !sob && !maiores.has(n.id)) continue;
+    if (n.tipo !== 'estrategia' && !sob && !maiores.has(n.id) && !n.licao) continue;
     const r = raioNo(n) * p.f * p.cresce;
-    g.font = `${n.tipo === 'estrategia' ? 600 : 500} ${n.tipo === 'estrategia' ? 12.5 : 11}px Inter, system-ui, sans-serif`;
-    const texto = n.tipo === 'estrategia' ? n.rotulo : n.tipo === 'moeda' ? n.rotulo : `${n.rotulo} · ${n.estrategia}`;
-    g.lineWidth = 3; g.strokeStyle = rgba(c.fundo, 0.85); g.lineJoin = 'round';
-    g.strokeText(texto, p.x, p.y + r + 5);
+    g.font = `${n.tipo === 'estrategia' ? 650 : 500} ${n.tipo === 'estrategia' ? 12.5 : 11}px Inter, system-ui, sans-serif`;
+    const texto = n.tipo === 'estrategia' || n.tipo === 'moeda' ? n.rotulo : `${n.rotulo} · ${n.estrategia}`;
+    g.lineWidth = 3.5; g.strokeStyle = rgba(escuro ? [8, 12, 18] : c.fundo, 0.85); g.lineJoin = 'round';
+    g.strokeText(texto, p.x, p.y + r + 6);
     g.fillStyle = rgba(n.tipo === 'estrategia' || sob ? c.texto : c.texto2, (0.55 + 0.45 * p.perto) * p.cresce);
-    g.fillText(texto, p.x, p.y + r + 5);
+    g.fillText(texto, p.x, p.y + r + 6);
   }
   mem.proj = ps;
 }
-function desenhaNo(g, p, c, d, t) {
+function desenhaNo(g, p, c, d, t, escuro) {
   const n = p.n, r = raioNo(n) * p.f * p.cresce;
   if (r <= 0.2) return;
-  const alfa = 0.45 + 0.55 * p.perto;
-  if (n.licao) {  // lição: halo na cor da marca
-    const pulso = REDUZ ? 0 : 1.5 * Math.sin(t / 420);
-    const gr = g.createRadialGradient(p.x, p.y, r, p.x, p.y, r + 12 + pulso);
-    gr.addColorStop(0, rgba(c.marca, 0.55 * alfa)); gr.addColorStop(1, rgba(c.marca, 0));
-    g.fillStyle = gr; g.beginPath(); g.arc(p.x, p.y, r + 12 + pulso, 0, 2 * Math.PI); g.fill();
+  const alfa = 0.5 + 0.5 * p.perto, cor = corNo(n, c);
+  // o brilho em volta: maior para quem tem mais ciclos e para os núcleos
+  const sinal = n.tipo === 'estrategia' ? 1 : Math.min(1, Math.abs(n.t || 0) / 3);
+  const halo = r * (n.tipo === 'estrategia' ? 3.4 : 1.6 + 1.6 * sinal);
+  const gr = g.createRadialGradient(p.x, p.y, r * 0.4, p.x, p.y, halo);
+  gr.addColorStop(0, rgba(cor, (escuro ? 0.12 + 0.4 * sinal : 0.08 + 0.2 * sinal) * alfa)); gr.addColorStop(1, rgba(cor, 0));
+  g.fillStyle = gr; g.beginPath(); g.arc(p.x, p.y, halo, 0, 2 * Math.PI); g.fill();
+  if (n.licao) {  // lição: halo na cor da marca, pulsando
+    const pulso = REDUZ ? 0 : 2 * Math.sin(t / 420);
+    const gl = g.createRadialGradient(p.x, p.y, r, p.x, p.y, r + 16 + pulso);
+    gl.addColorStop(0, rgba(c.marca, 0.7 * alfa)); gl.addColorStop(1, rgba(c.marca, 0));
+    g.fillStyle = gl; g.beginPath(); g.arc(p.x, p.y, r + 16 + pulso, 0, 2 * Math.PI); g.fill();
   }
   const idade = t - mem.nasceu.get(n.id);  // descoberta nova: um anel que se expande e some
   if (!REDUZ && idade > 0 && idade < 2400 && !mem.iniciais.has(n.id)) {
@@ -2382,12 +2676,15 @@ function desenhaNo(g, p, c, d, t) {
     g.strokeStyle = rgba(c.marca, 0.6 * (1 - k)); g.lineWidth = 2;
     g.beginPath(); g.arc(p.x, p.y, r + 4 + 22 * k, 0, 2 * Math.PI); g.stroke();
   }
-  g.fillStyle = rgba(corNo(n, c), alfa);
+  // o corpo: uma esfera com luz de cima
+  const corpo = g.createRadialGradient(p.x - r * 0.35, p.y - r * 0.4, r * 0.1, p.x, p.y, r);
+  corpo.addColorStop(0, rgba(mistura(cor, [255, 255, 255], 0.3), alfa)); corpo.addColorStop(1, rgba(cor, alfa));
+  g.fillStyle = corpo;
   g.beginPath(); g.arc(p.x, p.y, r, 0, 2 * Math.PI); g.fill();
-  g.strokeStyle = rgba(c.fundo, 0.9); g.lineWidth = 2; g.stroke();  // anel da superfície separa os pontos
+  g.strokeStyle = rgba(escuro ? [8, 12, 18] : c.fundo, 0.8); g.lineWidth = 1.5; g.stroke();
   if (n.tipo !== 'estrategia') {  // anel: caminho até o teste
     const k = Math.min(1, n.n / d.minimo) * Math.min(1, n.dias / d.dias_min);
-    g.strokeStyle = rgba(k >= 1 ? c.texto2 : c.neutro, 0.75 * alfa); g.lineWidth = 1.5;
+    g.strokeStyle = rgba(k >= 1 ? c.texto2 : c.neutro, 0.7 * alfa); g.lineWidth = 1.3;
     g.beginPath(); g.arc(p.x, p.y, r + 3, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * k); g.stroke();
   }
   if (mem.sobre === n.id) { g.strokeStyle = rgba(c.texto, 0.95); g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, r + 6, 0, 2 * Math.PI); g.stroke(); }

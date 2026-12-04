@@ -456,19 +456,64 @@ def mine_lessons(obs: pl.DataFrame) -> Scan:
         watching.append(Watch(dim, key, n, len(days), mean, t))
         if n < MIN_CASES or sd == 0:
             continue
-        p = _p_value(v, np.sign(mean))
-        agree = float(np.mean([np.sign(v[day == d].mean()) == np.sign(mean) for d in days]))
-        worst = max((_p_value(v[day != d], np.sign(mean)) for d in days), default=1.0)
-        candidates.append((dim, key, n, mean, t, max(p, worst), len(days), agree))
+        candidates.append((dim, key, n, mean, t, _p_value(v, np.sign(mean)), v, day, days))
     m = len(candidates)
     found = []
-    for dim, key, n, mean, t, p, days_n, agree in candidates:
-        p_adj = min(1.0, p * m)
-        if p_adj < ALPHA and days_n >= MIN_DAYS and agree >= DAY_AGREEMENT:
-            found.append(Evidence(dim, key, n, mean, t, p_adj, days_n, agree))
+    for dim, key, n, mean, t, p, v, day, days in candidates:
+        if p * m >= ALPHA or len(days) < MIN_DAYS:
+            continue  # tirar um dia só aumenta o p: quem já não passa não passa depois
+        agree = float(np.mean([np.sign(v[day == d].mean()) == np.sign(mean) for d in days]))
+        worst = max((_p_value(v[day != d], np.sign(mean)) for d in days), default=1.0)
+        p_adj = min(1.0, max(p, worst) * m)
+        if p_adj < ALPHA and agree >= DAY_AGREEMENT:
+            found.append(Evidence(dim, key, n, mean, t, p_adj, len(days), agree))
     found.sort(key=lambda e: e.p_adj)
     watching.sort(key=lambda w: (-w.n, w.dimension, w.key))
     return Scan(found, m, largest, best_key, watching)
+
+
+def bar_t(n: int, groups: int) -> float:
+    """O |t| que um grupo com `n` ciclos precisa passar, com `groups` comparações (Bonferroni)."""
+    if n < 2 or groups < 1:
+        return math.inf
+    return float(stats.t.isf(ALPHA / (2 * groups), n - 1))
+
+
+@dataclass
+class Snapshot:
+    """O que a memória sabia logo depois de um ciclo fechar."""
+
+    at: datetime  # quando o último ciclo contado fechou
+    periods: int
+    paper: int
+    replay: int
+    scan: Scan
+
+
+def memory_history(assets: pl.DataFrame, outcomes: pl.DataFrame) -> list[Snapshot]:
+    """A memória refeita ciclo a ciclo: em cada fechamento, a varredura com o que já tinha fechado.
+
+    É a mesma conta do relatório, só que olhando para trás; os ciclos reconstruídos entram na
+    data em que fecharam, como se tivessem sido gravados na hora.
+    """
+    if assets.is_empty():
+        return []
+    a = assets.with_columns(
+        (pl.col("ts") + pl.duration(hours=pl.col("horizon_h"))).alias("closed_at")
+    )
+    o = outcomes
+    if not o.is_empty():
+        o = o.with_columns(pl.col("end_ts").alias("closed_at"))
+    periods = a.select("strategy", "ts", "mode", "closed_at").unique()
+    out = []
+    for at in sorted(periods["closed_at"].unique().to_list()):
+        sa = a.filter(pl.col("closed_at") <= at)
+        so = o.filter(pl.col("closed_at") <= at) if not o.is_empty() else o
+        done = periods.filter(pl.col("closed_at") <= at)
+        out.append(Snapshot(at, done.height, done.filter(pl.col("mode") == "paper").height,
+                            done.filter(pl.col("mode") == "replay").height,
+                            mine_lessons(observations(sa, so))))  # fmt: skip
+    return out
 
 
 def update_lessons(journal: Journal, scan: Scan, now: datetime) -> dict[str, list[str]]:

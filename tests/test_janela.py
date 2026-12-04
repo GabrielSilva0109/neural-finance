@@ -51,3 +51,38 @@ def test_a_window_on_another_port_stays_while_its_program_answers():
     processes = line(30, app(8765), rf"--user-data-dir={PROFILE}")
     # esta execução caiu em outra porta porque a 8765 está ocupada pela janela que já existe
     assert janela.stale_windows(processes, PROFILE, 49152, lambda p: p == 8765) == []
+
+
+def test_learning_entry_says_what_changed_in_the_memory():
+    from datetime import datetime
+
+    from neural_finance.live.relatorio import Scan, Snapshot, Watch
+
+    def snap(periods, *watch):
+        return Snapshot(
+            datetime(2026, 12, 4, 9),
+            periods,
+            periods,
+            0,
+            Scan([], sum(w.n >= 10 for w in watch), 0, "-", list(watch)),
+        )
+
+    before = snap(
+        20,
+        Watch("moeda", "ENAUSDT", 12, 4, 0.001, 1.5),
+        Watch("moeda", "FILUSDT", 9, 3, -0.001, -1.0),
+    )
+    after = snap(
+        22,
+        Watch("moeda", "ENAUSDT", 13, 5, 0.001, 2.0),
+        Watch("moeda", "FILUSDT", 10, 4, -0.001, -1.1),
+        Watch("estrategia_lado", "funding_8h|compra", 1, 1, 0.0, 0.0),
+    )
+    entry = janela.learning_entry(before, after, ["funding_8h", "funding_8h"])
+    text = {x["tipo"]: x["texto"] for x in entry["itens"]}
+    assert text["ciclos"].startswith("Estudou 2 ciclos (Funding 8h): agora são 22")
+    assert "compras do Funding 8h" in text["novo"]
+    assert text["teste"] == "Começou a testar: FIL."
+    assert text["forte"].startswith("ENA (ganho) ganhou força: t 1,50 → 2,00")
+    first = janela.learning_entry(None, before, [])
+    assert first["itens"][0]["texto"].startswith("Estudou 20 ciclos")

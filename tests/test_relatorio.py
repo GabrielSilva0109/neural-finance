@@ -253,3 +253,24 @@ def test_old_journal_gets_the_lessons_counted_in_days(tmp_path):
         assert "days" in j.lessons().columns and "weeks" not in j.lessons().columns
         update_lessons(j, mine_lessons(synthetic(5, -0.002)), datetime(2026, 12, 20))
         assert j.lessons()["days"].to_list() == [5]
+
+
+def test_memory_history_replays_the_memory_cycle_by_cycle(tmp_path):
+    from neural_finance.live.relatorio import bar_t, memory_history
+
+    p, cfg, journal = full_run(tmp_path)
+    with journal:
+        backfill(journal, p)
+        a, o = journal.asset_results(), journal.outcomes(MEMORY_MODES)
+    history = memory_history(a, o)
+    periods = [s.periods for s in history]
+    assert periods == sorted(periods) and periods[-1] == a.select("strategy", "ts").unique().height
+    assert [s.at for s in history] == sorted({s.at for s in history})
+    assert history[-1].paper + history[-1].replay == history[-1].periods
+    final = mine_lessons(observations(a, o))  # o último retrato é a memória de hoje
+    assert history[-1].scan.groups == final.groups
+    seen = {(w.key, w.n) for w in history[-1].scan.watching}
+    assert seen == {(w.key, w.n) for w in final.watching}
+    assert memory_history(a.clear(), o) == []
+    assert bar_t(30, 1) < bar_t(30, 50)  # mais grupos, régua mais alta
+    assert bar_t(1, 5) == float("inf")

@@ -63,13 +63,19 @@ from neural_finance.live.relatorio import (
     MIN_CASES,
     MIN_DAYS,
     Cycle,
+    Watch,
     band,
+    bar_t,
     build_cycle,
     coin_totals,
     headline,
+    memory_history,
     mine_lessons,
     observations,
     verdict_key,
+)
+from neural_finance.live.relatorio import (
+    Snapshot as MemorySnapshot,
 )
 from neural_finance.live.tracking import (
     Entry,
@@ -664,6 +670,128 @@ def group_label(dim: str, key: str) -> tuple[str, str]:
     return strategy, f"{(hour - 3) % 24:02d}h"
 
 
+def group_text(dim: str, key: str) -> str:
+    """Um grupo da memória em português corrido: "ENA", "compras do Funding 8h"."""
+    strategy, label = group_label(dim, key)
+    if dim == "moeda":
+        return label
+    if dim == "estrategia_lado":
+        return f"{label} do {name(strategy)}"
+    return f"{name(strategy)} às {label}"
+
+
+def tnum(x: float) -> str:
+    return f"{x:.2f}".replace(".", ",")
+
+
+def ready(w: Watch) -> bool:
+    return w.n >= MIN_CASES and w.days >= MIN_DAYS
+
+
+def strongest(snap: MemorySnapshot) -> dict[str, Any] | None:
+    """O grupo testável mais perto da régua: |t| contra o |t| que ele precisaria."""
+    best = None
+    for w in snap.scan.watching:
+        if not ready(w) or not math.isfinite(w.t_stat) or w.t_stat == 0:
+            continue
+        bar = bar_t(w.n, snap.scan.groups)
+        k = abs(w.t_stat) / bar
+        if best is None or k > best["perto"]:
+            best = {"id": f"{w.dimension}:{w.key}", "texto": group_text(w.dimension, w.key),
+                    "t": abs(w.t_stat), "regua": bar, "perto": k,
+                    "sinal": 1 if w.t_stat > 0 else -1}  # fmt: skip
+    return best
+
+
+def learning_entry(prev: MemorySnapshot | None, cur: MemorySnapshot,
+                   closed: list[str]) -> dict[str, Any]:  # fmt: skip
+    """O que mudou na memória com os ciclos que fecharam em `cur.at`, numa frase e em itens."""
+    before = {(w.dimension, w.key): w for w in prev.scan.watching} if prev else {}
+    now = {(w.dimension, w.key): w for w in cur.scan.watching}
+    items: list[dict[str, str]] = []
+    gained = cur.periods - (prev.periods if prev else 0)
+    who = ", ".join(sorted({name(s) for s in closed}))
+    word = "ciclo" if gained == 1 else "ciclos"
+    who = f" ({who})" if who else ""
+    text = f"Estudou {gained} {word}{who}: agora são {cur.periods}."
+    items.append({"tipo": "ciclos", "texto": text})
+    new = [k for k in now if k not in before]
+    if new:
+        names = [group_text(*k) for k in new]
+        more = f" e mais {len(names) - 3}" if len(names) > 3 else ""
+        items.append({"tipo": "novo", "texto": f"Viu pela 1ª vez: {', '.join(names[:3])}{more}."})
+    crossed = [k for k, w in now.items() if ready(w) and not (k in before and ready(before[k]))]
+    if crossed:
+        names = [group_text(*k) for k in crossed]
+        more = f" e mais {len(names) - 3}" if len(names) > 3 else ""
+        items.append({"tipo": "teste", "texto": f"Começou a testar: {', '.join(names[:3])}{more}."})
+    moves = []
+    for k, w in now.items():
+        old = before.get(k)
+        if old and ready(w) and ready(old) and math.isfinite(w.t_stat + old.t_stat):
+            moves.append((abs(w.t_stat) - abs(old.t_stat), k, old, w))
+    moves.sort(key=lambda m: m[0])
+
+    def move(kind: str, verb: str, k: tuple[str, str], old: Watch, w: Watch, tail: str) -> None:
+        change = f"t {tnum(abs(old.t_stat))} → {tnum(abs(w.t_stat))}"
+        sign = "ganho" if w.t_stat > 0 else "perda"
+        items.append({"tipo": kind, "texto": f"{group_text(*k)} ({sign}) {verb}: {change}{tail}."})
+
+    if moves and moves[-1][0] >= 0.05:
+        _, k, old, w = moves[-1]
+        bar = bar_t(w.n, cur.scan.groups)
+        move("forte", "ganhou força", k, old, w, f" (a régua é {tnum(bar)})")
+    if moves and moves[0][0] <= -0.05:
+        _, k, old, w = moves[0]
+        move("fraco", "perdeu força", k, old, w, "")
+    had = {e.id for e in prev.scan.found} if prev else set()
+    for e in cur.scan.found:
+        if e.id not in had:
+            items.append({"tipo": "licao", "texto": f"Nova lição candidata: {e.rule}."})
+    for e in prev.scan.found if prev else []:
+        if e.id not in {x.id for x in cur.scan.found}:
+            items.append({"tipo": "perdeu", "texto": f"Deixou de valer: {e.rule}."})
+    return {"itens": items}
+
+
+_GROWTH: dict[tuple, dict[str, Any]] = {}
+
+
+def memory_growth(assets: pl.DataFrame, outcomes: pl.DataFrame, cfg: SignalsConfig,
+                  diary: int = 12) -> dict[str, Any]:  # fmt: skip
+    """A curva do que a memória já consegue julgar e o diário do que mudou em cada relatório.
+
+    Refaz a memória ciclo a ciclo (memory_history). Só recalcula quando entra ciclo novo.
+    """
+    key = (assets.height, assets["ts"].max() if assets.height else None, outcomes.height)
+    if key in _GROWTH:
+        return _GROWTH[key]
+    history = memory_history(assets, outcomes)
+    fastest = min(s.horizon_h for s in cfg.strategies.values())
+    report = timedelta(hours=fastest, minutes=-30)  # o relatório que grava um ciclo fechado
+    closed_at = (assets.with_columns((pl.col("ts") + pl.duration(hours=pl.col("horizon_h")))
+                                     .alias("c")).select("strategy", "ts", "c").unique()
+                 if assets.height else pl.DataFrame())  # fmt: skip
+    series, entries = [], []
+    for i, snap in enumerate(history):
+        best = strongest(snap)
+        series.append({"em": epoch_ms(snap.at + report), "ciclos": snap.periods,
+                       "papel": snap.paper, "observados": len(snap.scan.watching),
+                       "testados": snap.scan.groups, "licoes": len(snap.scan.found),
+                       "forte": best and {**best, "t": finite(best["t"]),
+                                          "regua": finite(best["regua"]),
+                                          "perto": finite(best["perto"])}})  # fmt: skip
+        if i >= len(history) - diary:
+            closed = closed_at.filter(pl.col("c") == snap.at)["strategy"].to_list()
+            entry = learning_entry(history[i - 1] if i else None, snap, closed)
+            entries.append({"em": epoch_ms(snap.at + report), "papel": snap.paper > (
+                history[i - 1].paper if i else 0), **entry})  # fmt: skip
+    body = {"serie": series, "diario": entries[::-1]}
+    _GROWTH.clear()
+    _GROWTH[key] = body
+    return body
+
+
 def memory_view(journal: Journal, cfg: SignalsConfig) -> dict[str, Any]:
     """A memória como grafo: estratégias no centro, os grupos que ela testa em volta.
 
@@ -705,7 +833,8 @@ def memory_view(journal: Journal, cfg: SignalsConfig) -> dict[str, Any]:
     last = assets["ts"].max() if assets.height else None
     return {"nos": nodes, "ligacoes": links, **memory_periods(assets),
             "ultimo": epoch_ms(last) if last else None, "minimo": MIN_CASES, "dias_min": MIN_DAYS,
-            "grupos_testados": scan.groups, "licoes": len(lessons)}  # fmt: skip
+            "grupos_testados": scan.groups, "licoes": len(lessons),
+            "crescimento": memory_growth(assets, outcomes, cfg)}  # fmt: skip
 
 
 # servidor local: só a janela fala com ele

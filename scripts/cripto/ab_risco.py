@@ -18,7 +18,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from ab_filtros import BASE, WINDOWS, simulate  # noqa: E402
 
-from neural_finance.features.cross_section import compute_features  # noqa: E402
+from neural_finance.features.cross_section import compute_features, range_24h  # noqa: E402
 from neural_finance.live.carteira import load_signals_config  # noqa: E402
 from neural_finance.venues.binance.config import load_crypto_config  # noqa: E402
 from neural_finance.venues.binance.panel import load_panel  # noqa: E402
@@ -57,7 +57,7 @@ def main() -> None:
     data = load_crypto_config()
     symbols = json.loads((data.root / "_universe" / "candidates.json").read_text())["candidates"]
     panel = load_panel(data.root, symbols, date(2022, 6, 1), date(2026, 12, 1))
-    feats = compute_features(panel)
+    feats = {**compute_features(panel), "range_24h": range_24h(panel)}
     btc = panel.close[:, panel.symbols.index("BTCUSDT")]
     btc_day = {}
     for t, r in zip(panel.hours.astype("datetime64[D]")[1:], np.diff(np.log(btc)), strict=True):

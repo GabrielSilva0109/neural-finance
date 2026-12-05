@@ -16,6 +16,7 @@ from neural_finance.features.cross_section import (
     eligible,
     forward_returns,
     forward_stops,
+    range_24h,
 )
 from neural_finance.journal.store import Decision, Fetch, Holding, Journal
 from neural_finance.live.carteira import (
@@ -90,6 +91,7 @@ def reference_steps(p: Panel, cfg: SignalsConfig, name: str) -> dict:
     mask = eligible(p, slots, cfg.universe_top, min_h, cfg.min_liquidity_usd)
     value = compute_features(p)[s.feature][slots]
     mask = cap_extremes(value, mask, s.value_cap)
+    mask = cap_extremes(range_24h(p)[slots], mask, cfg.max_range_24h)
     score = s.sign * cross_rank(value, mask)
     ret, fund = forward_returns(p, slots, s.horizon_h)
     stops = forward_stops(p, slots, s.horizon_h, s.stop_loss) if s.stop_loss else None
@@ -129,7 +131,9 @@ ADJUSTED = {"stop_loss": 0.02, "value_cap": 0.0006}  # ajustes ligados, bem aper
 @pytest.mark.parametrize("adjust", [False, True], ids=["como-antes", "stop-e-teto"])
 def test_live_decisions_match_backtest(tmp_path, skip, adjust):
     p = make_panel()
-    cfg = make_cfg(tmp_path, ADJUSTED, min_liquidity_usd=1.0) if adjust else make_cfg(tmp_path)
+    cfg = make_cfg(tmp_path)
+    if adjust:
+        cfg = make_cfg(tmp_path, ADJUSTED, min_liquidity_usd=1.0, max_range_24h=0.12)
     with Journal.open(cfg.journal) as journal:
         simulate(p, cfg, journal, skip)
         for name in cfg.strategies:
@@ -348,3 +352,22 @@ def test_journal_waits_while_another_process_holds_the_file():
 
     with pytest.raises(duckdb.IOException):  # passou do prazo: desiste
         _when_free(always_busy, wait_s=0.05, pause_s=0.01)
+
+
+def test_stopped_position_leaves_the_book_and_stop_levels_are_reported():
+    from neural_finance.live.carteira import Run, Strategy, breached_stops, without_breached
+
+    hold = [Holding("AAAUSDT", None, None, 0.05, 0.05, 100.0),
+            Holding("BBBUSDT", None, None, -0.05, -0.05, 100.0),
+            Holding("CCCUSDT", None, None, 0.05, 0.05, 100.0)]  # fmt: skip
+    run = Run("fund8", START, False, None, hold, [])  # type: ignore[arg-type]
+    strategies = {"fund8": Strategy(feature="funding_24h", sign=-1, horizon_h=8, stop_loss=0.06)}
+    prices = {"AAAUSDT": 93.0, "BBBUSDT": 107.0, "CCCUSDT": 95.0}  # A cai 7%, B (vendida) sobe 7%
+    found = breached_stops([run], strategies, prices)
+    assert {(b.symbol, b.side) for b in found} == {("AAAUSDT", 1), ("BBBUSDT", -1)}
+    a = next(b for b in found if b.symbol == "AAAUSDT")
+    assert a.stop_price == pytest.approx(94.0) and a.move == pytest.approx(-0.07)
+    kept = without_breached([run], found)[0].holdings
+    assert [x.weight for x in kept] == [0.0, 0.0, 0.05]
+    off = {"fund8": strategies["fund8"].model_copy(update={"stop_loss": None})}
+    assert breached_stops([run], off, prices) == []

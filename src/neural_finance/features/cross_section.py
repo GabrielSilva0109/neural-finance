@@ -76,6 +76,25 @@ def compute_features(panel: Panel) -> dict[str, np.ndarray]:
     return {k: _shift(np.where(np.isfinite(raw[k]), raw[k], np.nan)) for k in FEATURES}
 
 
+def range_24h(panel: Panel) -> np.ndarray:
+    """Faixa de preço das últimas 24 h fechadas: máximo / mínimo dos fechamentos - 1.
+
+    Mede quanto a moeda andou num dia, para cima ou para baixo. É uma guarda, não um fator de
+    ranking (fica fora de FEATURES). Mesma regra das features: a linha t só usa barras até t-1.
+    """
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    c = panel.close
+    ok = np.isfinite(c)
+    hi = sliding_window_view(np.where(ok, c, -np.inf), 24, axis=0).max(-1)
+    lo = sliding_window_view(np.where(ok, c, np.inf), 24, axis=0).min(-1)
+    n = sliding_window_view(ok, 24, axis=0).sum(-1)
+    raw = np.full(c.shape, np.nan)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        raw[23:] = np.where(n >= 12, hi / lo - 1, np.nan)
+    return _shift(raw)
+
+
 def cross_rank(x: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Percentil de cada ativo entre os elegíveis da mesma hora (0 a 1); NaN fora do grupo."""
     out = np.full_like(x, np.nan, dtype=float)

@@ -226,3 +226,18 @@ def test_run_portfolio_charges_stop_exit_and_never_improves_a_losing_stop_for_fr
     assert n_stop > 0
     extra = sum(b.cost - a.cost for a, b in zip(plain, stopped, strict=True))
     assert extra > 0  # cada saída antecipada paga custo
+
+
+def test_range_24h_measures_the_last_day_without_looking_ahead():
+    from neural_finance.features.cross_section import range_24h
+
+    p = make_panel(n_t=300, n_s=3)
+    p.close[:] = 100.0
+    p.close[200:224, 0] = np.linspace(100, 190, 24)  # dobra de preço num dia
+    r = range_24h(p)
+    assert r[100, 0] == pytest.approx(0.0)
+    assert r[224, 0] == pytest.approx(0.9)  # a barra 223 já fechou
+    assert r[223, 0] < 0.9  # na hora 223 ainda não se sabe da barra 223
+    before = range_24h(p)[210].copy()
+    p.close[210:] *= 3  # mudar tudo da hora 210 em diante não mexe na linha 210
+    np.testing.assert_array_equal(range_24h(p)[210], before)

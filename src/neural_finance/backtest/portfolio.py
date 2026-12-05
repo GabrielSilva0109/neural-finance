@@ -74,6 +74,7 @@ class Step:
     unscaled: float  # retorno da carteira sem escala, líquido de funding (entra no histórico)
     positions: int
     stopped: int = 0  # posições encerradas no stop (o custo da saída já está em `cost`)
+    hit: np.ndarray | None = None  # por ativo: parado neste período (sai da carteira)
 
     @property
     def net(self) -> float:
@@ -94,7 +95,11 @@ class State:
 
     def after(self, step: Step) -> State:
         history = [*self.history, step.unscaled] if step.positions else self.history
-        return State(step.base, step.weights, history)
+        if step.hit is None or not step.hit.any():
+            return State(step.base, step.weights, history)
+        # posição parada já saiu: o próximo rebalanceamento não a "mantém" nem a tem de saída
+        return State(np.where(step.hit, 0.0, step.base), np.where(step.hit, 0.0, step.weights),
+                     history)  # fmt: skip
 
 
 def period_result(
@@ -182,11 +187,11 @@ def iter_portfolio(
         cost = (turnover + float(np.abs(w[hit]).sum())) * cost_per_side
         yield Step(
             t, base, w, scale, vol, turnover, cost,
-            gross, funding, unscaled, int(held.sum()), int(hit.sum()),
+            gross, funding, unscaled, int(held.sum()), int(hit.sum()), hit,
         )  # fmt: skip
         if held.any():
             history.append(unscaled)
-        base_prev, prev = base, w
+        base_prev, prev = np.where(hit, 0.0, base), np.where(hit, 0.0, w)
 
 
 def run_portfolio(

@@ -461,6 +461,20 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .g-barra.fora { fill: var(--grafico-mudo); }
 .g-faixa { fill: var(--grafico-faixa); }
 .g-alvo { fill: transparent; cursor: crosshair; }
+.retirada-item { display: inline-flex; align-items: center; gap: 8px; }
+.retirada-item small { color: var(--texto-3); }
+.btn-retirar { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 10px; cursor: pointer; font: inherit; font-weight: 650;
+  border: 1px solid var(--venda-texto); background: var(--venda-fundo); color: var(--venda-texto); }
+.btn-retirar .icone svg { width: 15px; height: 15px; }
+.btn-retirar.desfaz { border-color: var(--borda-forte); background: var(--superficie); color: var(--texto); }
+.btn-retirar.mini { min-height: 28px; padding: 0 10px; font-size: 12px; }
+.btn-retirar:disabled { opacity: .6; cursor: progress; }
+.btn-retirar:focus-visible { box-shadow: var(--anel); }
+.det-retirar { display: grid; gap: 6px; justify-items: start; margin: 12px 0 4px; }
+.det-retirar small { color: var(--texto-3); }
+.copiar.retirar:hover { color: var(--venda-texto); border-color: var(--venda-texto); }
+.trade-alerta.retirada { background: var(--superficie-3); color: var(--texto); }
+.trade-alerta { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; font-weight: 600; color: #fff; background: #c62f45; }
 .grafico-caixa.ativo .g-barra:not(.realce) { opacity: .55; }
 .numeros summary { cursor: pointer; font-size: 12.5px; color: var(--texto-2); width: fit-content; border-radius: 6px; }
 .numeros table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
@@ -745,6 +759,14 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
     <div class="chips" id="anulados-lista"></div>
   </section>
 
+  <section class="card anulados" id="retiradas" hidden aria-labelledby="titulo-retiradas">
+    <div class="card-cabeca">
+      <h2 id="titulo-retiradas">Retiradas por você</h2>
+      <p class="card-sub">Tiradas da carteira recomendada à mão; valem até a próxima decisão de cada estratégia</p>
+    </div>
+    <div class="chips" id="retiradas-lista"></div>
+  </section>
+
   <section class="card" id="metricas" hidden aria-labelledby="titulo-metricas">
     <div class="card-cabeca">
       <h2 id="titulo-metricas">Como está indo</h2>
@@ -976,6 +998,13 @@ async function api(caminho, extra = {}) {
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
+async function apiPost(caminho, extra = {}) {
+  const q = new URLSearchParams({t: TOKEN, ...extra});
+  const r = await fetch(`/api/${caminho}?${q}`, {method: 'POST', cache: 'no-store'});
+  if (r.status === 403) janelaAntiga();
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
 // O servidor recusou o código desta janela: ela é de uma execução anterior e já há uma
 // nova aberta (depois de reiniciar, o Windows reabre a janela com o código antigo).
 let antiga = false;
@@ -1034,6 +1063,7 @@ function render(d) {
   renderLinhas(d);
   renderPlacar(d);
   renderAnulados(d);
+  renderRetiradas(d);
   renderMetricas(d);
   atualizaDetalheAoVivo(d);
   st.primeira = false;
@@ -1173,6 +1203,7 @@ function criaLinha(ativo) {
     pilula: h('span', {class: 'pilula'}),
     qtd: h('strong', {class: 'num'}), unidade: h('span', {class: 'unidade'}), lado: h('span', {class: 'qtd-lado'}),
     copiar: h('button', {class: 'copiar', type: 'button'}, icone('copiar')),
+    retirar: h('button', {class: 'copiar retirar', type: 'button', title: 'Retirar da carteira (fechar esta posição)'}, icone('fechar')),
     valor: h('span', {class: 'num'}), nota: h('small', {class: 'c-nota'}),
     preco: h('span', {class: 'preco num'}), peso: h('span', {class: 'num'}), conta: h('span', {class: 'num'}),
     entrada: h('span', {class: 'entrada num'}), entradaNota: h('small', {class: 'c-nota'}),
@@ -1181,10 +1212,11 @@ function criaLinha(ativo) {
   r.entradaCel = h('div', {class: 'c c-entrada', 'data-label': 'Desde a entrada'}, r.entrada, r.entradaNota);
   r.abrir.addEventListener('click', () => abrirDetalhe(ativo, r.abrir));
   r.copiar.addEventListener('click', (ev) => { ev.stopPropagation(); copiar(li.linha); });
+  r.retirar.addEventListener('click', (ev) => { ev.stopPropagation(); retirarAtivo(li.linha.ativo, true, r.retirar); });
   li.append(
     h('div', {class: 'c c-moeda'}, h('span', {class: 'moeda'}, r.avatar, h('span', {class: 'moeda-texto'}, r.nome, r.par))),
     h('div', {class: 'c c-acao'}, r.pilula),
-    h('div', {class: 'c c-qtd', 'data-label': 'Quantidade'}, h('span', {class: 'qtd'}, h('span', {class: 'qtd-texto'}, r.qtd, ' ', r.unidade, r.lado), r.copiar)),
+    h('div', {class: 'c c-qtd', 'data-label': 'Quantidade'}, h('span', {class: 'qtd'}, h('span', {class: 'qtd-texto'}, r.qtd, ' ', r.unidade, r.lado), r.copiar, r.retirar)),
     h('div', {class: 'c c-valor', 'data-label': 'Valor'}, r.valor, r.nota),
     h('div', {class: 'c c-preco', 'data-label': 'Preço agora'}, r.preco),
     r.entradaCel,
@@ -1211,6 +1243,8 @@ function preencheLinha(li, l, d) {
   r.copiar.hidden = !acao || !l.falta_qtd;
   r.copiar.setAttribute('aria-label', `Copiar ${qtdCopia(l.falta_qtd || 0, l.lote)} ${l.moeda}`);
   r.copiar.title = 'Copiar a quantidade';
+  r.retirar.hidden = !l.peso;  // só o que está na carteira recomendada
+  r.retirar.setAttribute('aria-label', `Retirar ${l.moeda} da carteira`);
   const usdt = acao ? l.falta_usdt : l.alvo_usdt;
   r.valor.textContent = usdt == null ? '—' : fmt.usdt(Math.abs(usdt));
   r.nota.textContent = l.situacao === 'abaixo do mínimo' && l.minimo ? `mínimo ${fmt.num(l.minimo, 2)} USDT` : ajuste ? 'use Reduce-Only' : '';
@@ -1396,6 +1430,43 @@ function renderAnulados(d) {
   }));
 }
 
+async function retirarAtivo(ativo, retirar, origem) {  // tira (ou devolve) a posição da carteira recomendada
+  if (origem) origem.disabled = true;
+  try {
+    const r = await apiPost('retirar', retirar ? {s: ativo} : {s: ativo, desfazer: 1});
+    if (r.erro) { aviso(r.erro); return; }
+    aviso(retirar ? `${ativo.replace(/USDT$/, '')} retirada: o alvo agora é zero (vale até a próxima decisão)` : `${ativo.replace(/USDT$/, '')} voltou para a carteira`);
+    const d = await api('estado');
+    if (!d.erro) { st.dados = d; render(d); }
+    if (st.detalhe?.ativo === ativo) carregaDetalhe(ativo);
+  } catch (e) {
+    aviso(`Não consegui retirar (${e.message})`);
+  } finally {
+    if (origem) origem.disabled = false;
+  }
+}
+function botaoRetirar(d) {  // no detalhe: retirar o que está contra, ou desfazer
+  const desfaz = !!d.retirada;
+  if (!desfaz && !d.estrategias.some((e) => e.lado)) return null;
+  const b = h('button', {class: 'btn-retirar' + (desfaz ? ' desfaz' : ''), type: 'button'}, desfaz ? null : icone('fechar'), desfaz ? 'Desfazer retirada' : 'Retirar da carteira');
+  b.addEventListener('click', () => retirarAtivo(d.ativo, !desfaz, b));
+  return h('div', {class: 'det-retirar'}, b,
+    desfaz ? null : h('small', {}, 'O alvo desta moeda vira zero (ordem de fechar) até a próxima decisão. O registro em papel não muda.'));
+}
+function renderRetiradas(d) {
+  const lista = d.retiradas || [];
+  $('retiradas').hidden = !lista.length;
+  const chave = JSON.stringify(lista);
+  if (st.chaves.retiradas === chave) return;
+  st.chaves.retiradas = chave;
+  $('retiradas-lista').replaceChildren(...lista.map((x) => {
+    const abrir = h('button', {class: 'chip chip-botao', type: 'button', 'aria-label': `${x.moeda}: ver detalhes`}, x.moeda, icone('seta', 'icone mini'));
+    abrir.addEventListener('click', () => abrirDetalhe(x.ativo, abrir));
+    const volta = h('button', {class: 'btn-retirar desfaz mini', type: 'button'}, 'Desfazer');
+    volta.addEventListener('click', () => retirarAtivo(x.ativo, false, volta));
+    return h('span', {class: 'retirada-item'}, abrir, h('small', {}, x.estrategias.join(' · ')), volta);
+  }));
+}
 async function copiar(l) {
   if (!l || !l.falta_qtd) return;
   const texto = qtdCopia(l.falta_qtd, l.lote);
@@ -1535,7 +1606,7 @@ function recolhe(s) {  // o topo resume; o resto fica fechado e abre com um cliq
   return det;
 }
 function secaoTopo(d) {
-  return h('section', {class: 'det-topo'}, h('div', {class: 'trade', id: 'det-trade'}, ...resumoTrade(d)), caixaAcao(d),
+  return h('section', {class: 'det-topo'}, h('div', {class: 'trade', id: 'det-trade'}, ...resumoTrade(d)), caixaAcao(d), botaoRetirar(d),
     d.conectada && d.conta?.length ? contaDemo(d) : null);
 }
 function entradaPapel(e) {  // quando a recomendação chegou a você, e a que preço
@@ -1567,7 +1638,10 @@ function resumoTrade(d) {  // o que importa primeiro: lado, quando, entrada, ago
     ? peso / linhas.reduce((t, x) => t + Math.abs(x.e.peso_total) / x.ent.preco, 0) : null;
   const inicio = Math.min(...linhas.map((x) => x.ent.ts)), ultima = Math.max(...com.map((e) => e.decisao));
   const proxima = Math.min(...com.map((e) => e.proxima)), varias = linhas.length > 1;
+  const parados = com.filter((e) => stopAtingido(e, p));
   return [
+    d.retirada ? h('p', {class: 'trade-alerta retirada', role: 'status'}, 'Retirada por você: o alvo desta moeda é zero até a próxima decisão.') : null,
+    parados.length ? h('p', {class: 'trade-alerta', role: 'alert'}, `STOP atingido (${parados.map((e) => e.nome).join(', ')}): feche esta posição agora. Não espere a próxima decisão.`) : null,
     h('div', {class: 'trade-cabeca'},
       mesmoLado ? pilulaLado(com[0].lado) : h('span', {class: 'pilula apagado'}, 'Estratégias em lados opostos'),
       mov == null ? null : h('span', {class: `trade-mov num ${mov >= 0 ? 'sobe' : 'desce'}`}, `${mov >= 0 ? '▲' : '▼'} ${fmt.pct(Math.abs(mov), 2, false)} ${mov >= 0 ? 'a favor' : 'contra'}`),
@@ -1576,18 +1650,36 @@ function resumoTrade(d) {  // o que importa primeiro: lado, quando, entrada, ago
       ['Decidida', `${fmt.hora(inicio)} de ${fmt.dia(inicio)}`, ultima > inicio ? `mantida até a decisão das ${fmt.hora(ultima)}` : 'nesta decisão'],
       ['Entrada', fmt.preco(entrada), varias ? 'média das estratégias, pelo peso' : 'abertura da hora em que foi recomendada'],
       agora,
-      ['Alvo', 'sem alvo nem stop', h('span', {}, `revista às ${fmt.hora(proxima)} (`, h('span', {'data-ate': proxima}), `); sai se cair do ${d.k_saida}º lugar`)],
+      saidaTrade(d, com, p, proxima),
     ]),
     varias ? h('div', {class: 'trade-rolagem'}, h('table', {class: 'trade-tabela num'},
       h('thead', {}, h('tr', {}, h('th', {}, 'Estratégia'), h('th', {}, 'Desde'), h('th', {}, 'Entrada'), h('th', {}, 'Até agora'))),
       h('tbody', {}, ...linhas.map((x) => h('tr', {},
         h('td', {}, h('span', {class: 'tag-seta ' + (x.e.lado > 0 ? 'compra' : 'venda'), 'aria-hidden': 'true'}, x.e.lado > 0 ? '▲' : '▼'), ` ${x.e.nome}`),
         h('td', {}, fmt.diaHora(x.ent.ts)), h('td', {}, fmt.preco(x.ent.preco)), h('td', {}, textoMov(x.mov))))))) : null,
-  ];
+  ].filter((x) => x != null);  // replaceChildren escreveria "null" como texto
+}
+function stopAtingido(e, p) {  // o preço de agora passou do stop da estratégia (base: abertura do período)
+  return !!(e.stop && p && e.preco_ref && (p / e.preco_ref - 1) * e.lado <= -e.stop) || !!e.stop_atingido;
+}
+function saidaTrade(d, com, p, proxima) {  // a regra de saída: stop por preço e, depois, a revisão da decisão
+  const revisao = h('span', {}, `revista às ${fmt.hora(proxima)} (`, h('span', {'data-ate': proxima}), `); sai também se cair do ${d.k_saida}º lugar`);
+  const comStop = com.filter((e) => e.stop && e.preco_ref);
+  if (!comStop.length) return ['Alvo', 'sem alvo nem stop', revisao];
+  // vários stops: o mais perto do preço de agora (o que dispara primeiro)
+  const nivel = (e) => e.preco_ref * (1 - e.lado * e.stop);
+  const perto = comStop.reduce((a, b) => (Math.abs((p ?? a.preco_ref) - nivel(b)) < Math.abs((p ?? a.preco_ref) - nivel(a)) ? b : a));
+  const lado = perto.lado > 0 ? 'cair' : 'subir';
+  return ['Stop', h('span', {class: comStop.some((e) => stopAtingido(e, p)) ? 'desce' : ''}, fmt.preco(nivel(perto))),
+    h('span', {}, `fecha se o preço ${lado} ${fmt.pct(perto.stop, 0, false)} da abertura do período (${fmt.preco(perto.preco_ref)}). Ordem sugerida: stop de mercado. `, revisao)];
 }
 function caixaAcao(d) {
   if (d.anulado) return h('div', {class: 'det-acao'}, h('span', {class: 'pilula apagado'}, 'Não operar'),
     h('p', {class: 'texto'}, 'As estratégias pedem lados opostos e o que sobra é pequeno demais para valer o custo. O cálculo está em "Por que esta decisão".'));
+  if (!d.linha && d.retirada) return h('div', {class: 'det-acao'}, h('span', {class: 'pilula vender'}, 'Fechar'),
+    h('p', {class: 'texto'}, 'Retirada por você: o alvo desta moeda é zero até a próxima decisão. Se a posição ainda estiver aberta na sua conta, feche-a.'));
+  if (!d.linha && d.estrategias.some((e) => e.stop_atingido)) return h('div', {class: 'det-acao'}, h('span', {class: 'pilula vender'}, 'Fechar'),
+    h('p', {class: 'texto'}, 'Stop atingido: o alvo desta moeda agora é zero. Se a posição ainda estiver aberta na sua conta, feche-a (ordem a mercado).'));
   if (!d.linha) return h('div', {class: 'det-acao'}, h('p', {class: 'texto'}, 'Esta moeda não está na carteira consolidada agora.'));
   const box = h('div', {id: 'det-acao'});
   preencheAcao(box, d.linha, st.dados || d);

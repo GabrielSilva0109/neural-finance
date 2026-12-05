@@ -18,7 +18,7 @@ de negociação, não pode entrar (o backtest não tinha como saber disso antes)
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -41,6 +41,7 @@ from neural_finance.features.cross_section import (
     eligible,
     forward_returns,
     forward_stops,
+    range_24h,
 )
 from neural_finance.journal.store import Decision, Fetch, Holding, Journal
 from neural_finance.venues.binance.collect import (
@@ -88,6 +89,7 @@ class SignalsConfig(BaseModel):
     run_delay_minutes: int
     late_warning_minutes: int
     min_liquidity_usd: float | None = None  # piso do volume de 30 dias para entrar no universo
+    max_range_24h: float | None = None  # fora do universo: moeda que andou mais que isso em 24 h
     net_min_share: float = 0.25  # ordens consolidadas: abaixo disso as estratégias se anulam
     journal: Path
     reference: dict[str, Reference]
@@ -155,7 +157,8 @@ class Prepared:
     @classmethod
     def build(cls, panel: Panel, tradable: set[str] | frozenset[str]) -> Prepared:
         ok = np.array([s in tradable for s in panel.symbols], dtype=bool)
-        return cls(panel, compute_features(panel), ok)
+        feats = {**compute_features(panel), "range_24h": range_24h(panel)}
+        return cls(panel, feats, ok)
 
 
 @dataclass
@@ -263,6 +266,57 @@ def consolidate(
     target, cancelled = net_weights(now_books, min_share)
     before, _ = net_weights(before_books, min_share)  # o que se anulava antes não foi operado
     return target, before, cancelled
+
+
+@dataclass(frozen=True)
+class Breach:
+    """Posição que passou do stop no período em aberto: o certo é fechá-la agora."""
+
+    strategy: str
+    symbol: str
+    side: int
+    entry: float  # preço de abertura do período (a base do stop, como no backtest)
+    stop_price: float
+    move: float  # quanto o preço andou contra a posição (fração, negativa)
+
+
+def breached_stops(
+    runs: list[Run], strategies: dict[str, Strategy], prices: dict[str, float]
+) -> list[Breach]:
+    """Posições dos `runs` cujo preço de agora já passou do stop da estratégia."""
+    out = []
+    for r in runs:
+        stop = strategies[r.strategy].stop_loss
+        if not stop:
+            continue
+        for x in r.holdings:
+            px = prices.get(x.symbol)
+            if x.weight == 0 or not x.ref_price or px is None or not math.isfinite(px):
+                continue
+            side = 1 if x.weight > 0 else -1
+            move = side * (px / x.ref_price - 1)
+            if move <= -stop:
+                out.append(Breach(r.strategy, x.symbol, side, x.ref_price,
+                                  x.ref_price * (1 - side * stop), move))  # fmt: skip
+    return out
+
+
+def without_held(runs: list[Run], pairs: set[tuple[str, str]]) -> list[Run]:
+    """Cópia dos `runs` com as posições (estratégia, ativo) de `pairs` zeradas: é o que vai
+    para as ordens consolidadas quando a posição foi parada ou retirada à mão."""
+    if not pairs:
+        return runs
+    return [
+        replace(r, holdings=[replace(x, weight=0.0, base_weight=0.0)
+                             if (r.strategy, x.symbol) in pairs else x
+                             for x in r.holdings])  # fmt: skip
+        for r in runs
+    ]
+
+
+def without_breached(runs: list[Run], breaches: list[Breach]) -> list[Run]:
+    """Cópia dos `runs` com as posições paradas zeradas (para as ordens consolidadas)."""
+    return without_held(runs, {(b.strategy, b.symbol) for b in breaches})
 
 
 @dataclass
@@ -380,6 +434,7 @@ def run_strategy(
     mask = eligible(p, slots, cfg.universe_top, min_h, cfg.min_liquidity_usd)
     value = prep.feats[s.feature][slots]
     mask = cap_extremes(value, mask, s.value_cap)
+    mask = cap_extremes(prep.feats["range_24h"][slots], mask, cfg.max_range_24h)
     score = s.sign * cross_rank(value, mask)
     ret, fund = forward_returns(p, slots, h)
     stops = forward_stops(p, slots, h, s.stop_loss) if s.stop_loss else None
@@ -389,15 +444,17 @@ def run_strategy(
     last = journal.last_decision(name, tau)
     pos = int(np.searchsorted(times, np.datetime64(last.ts, "ms"))) if last else len(times)
     in_panel = last is not None and pos < len(times) and times[pos] == np.datetime64(last.ts, "ms")
+    hit = np.zeros(n, dtype=bool)  # parado no período anterior (sai da carteira)
     if in_panel:
         held = journal.holdings(name, last.ts)
         missing = [x.symbol for x in held if x.weight != 0 and x.symbol not in col]
         base_prev = _vector(held, col, n, "base_weight")
+        r_pos, f_pos, hit = ret[pos], fund[pos], np.zeros(n, dtype=bool)
+        if stops is not None:
+            r_pos, f_pos, hit = stops.pick(pos, base_prev, r_pos, f_pos)
+            hit &= base_prev != 0
         if not journal.has_outcome(name, last.ts):
-            r_pos, f_pos, stop_cost = ret[pos], fund[pos], 0.0
-            if stops is not None:
-                r_pos, f_pos, hit = stops.pick(pos, base_prev, r_pos, f_pos)
-                stop_cost = float(np.abs(base_prev * last.exposure)[hit].sum()) * cfg.cost_per_side
+            stop_cost = float(np.abs(base_prev * last.exposure)[hit].sum()) * cfg.cost_per_side
             gross, funding, unscaled = period_result(base_prev, last.exposure, r_pos, f_pos)
             if missing:
                 gross = funding = unscaled = math.nan
@@ -409,7 +466,10 @@ def run_strategy(
             )  # fmt: skip
             if last.mode == "paper":
                 run.closed = Closed(last.ts, end, gross, funding, last.cost + stop_cost)
-        state = State(base_prev, _vector(held, col, n, "weight"), journal.history(name, tau))
+        # posição parada no período já saiu: não é "mantida" no rebalanceamento seguinte
+        state = State(np.where(hit, 0.0, base_prev),
+                      np.where(hit, 0.0, _vector(held, col, n, "weight")),
+                      journal.history(name, tau))  # fmt: skip
         replay = np.arange(pos + 1, len(times) - 1)
     else:
         if last is not None:
@@ -444,6 +504,9 @@ def run_strategy(
     )  # fmt: skip
     w = base * scale
     prev_w = _vector(previous, col, n, "weight")
+    immediate = last_paper is not None and last is not None and last.ts == last_paper.ts
+    if immediate and not run.replayed:
+        prev_w = np.where(hit, 0.0, prev_w)  # o stop já fechou o que parou
     turnover = float(np.abs(w - prev_w).sum())
     gone = [x.symbol for x in previous if x.weight != 0 and x.symbol not in col]
     turnover += sum(abs(x.weight) for x in previous if x.symbol in gone)

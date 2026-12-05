@@ -98,3 +98,55 @@ def test_window_alive_only_for_this_runs_main_process():
     assert not janela.window_alive(processes, PROFILE, 8766)
     assert not janela.window_alive(processes, PROFILE, 8767)
     assert not janela.window_alive("", PROFILE, 8765)
+
+
+def _runs(ts):
+    from neural_finance.journal.store import Holding
+    from neural_finance.live.carteira import Run
+
+    hold = [Holding("AAAUSDT", None, None, 0.05, 0.05, 100.0),
+            Holding("BBBUSDT", None, None, -0.05, -0.05, 100.0)]  # fmt: skip
+    return [Run("fund8", ts, False, None, hold, []),  # type: ignore[arg-type]
+            Run("mom24", ts, False, None, hold[:1], [])]  # type: ignore[arg-type]
+
+
+def test_removal_lasts_until_the_next_decision_and_can_be_undone(tmp_path):
+    from datetime import datetime, timedelta
+
+    store = janela.Removals(tmp_path / "x" / "retiradas.json")
+    t0 = datetime(2026, 12, 5, 9)
+    runs = _runs(t0)
+    assert store.set("AAAUSDT", True, runs) == ["fund8", "mom24"]  # as duas estratégias têm AAA
+    assert store.active(runs) == {("fund8", "AAAUSDT"), ("mom24", "AAAUSDT")}
+    # outro objeto lendo o mesmo arquivo (a janela reabriu): continua valendo
+    assert janela.Removals(store.path).active(runs) == store.active(runs)
+    # saiu decisão nova de fund8: a retirada de fund8 vence, a de mom24 (24 h) segue
+    later = [_runs(t0 + timedelta(hours=8))[0], runs[1]]
+    assert store.active(later) == {("mom24", "AAAUSDT")}
+    store.set("AAAUSDT", False, runs)  # desfazer
+    assert store.active(runs) == set()
+
+
+def test_removal_refuses_a_symbol_that_is_not_recommended(tmp_path):
+    from datetime import datetime
+
+    import pytest
+
+    store = janela.Removals(tmp_path / "r.json")
+    with pytest.raises(LookupError):
+        store.set("ZZZUSDT", True, _runs(datetime(2026, 12, 5, 9)))
+    assert not store.path.exists() or store.active(_runs(datetime(2026, 12, 5, 9))) == set()
+
+
+def test_removed_position_goes_to_zero_in_the_consolidated_book(tmp_path):
+    from datetime import datetime
+
+    from neural_finance.live.carteira import consolidate, without_held
+
+    runs = _runs(datetime(2026, 12, 5, 9))
+    alloc = {"fund8": 0.5, "mom24": 0.5}
+    before, _, _ = consolidate(runs, alloc, 0.25)
+    after, _, _ = consolidate(without_held(runs, {("fund8", "AAAUSDT"), ("mom24", "AAAUSDT")}),
+                              alloc, 0.25)  # fmt: skip
+    assert before["AAAUSDT"] > 0 and after["AAAUSDT"] == 0
+    assert after["BBBUSDT"] == before["BBBUSDT"]  # o resto não muda

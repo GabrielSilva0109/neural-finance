@@ -9,12 +9,13 @@ rebalance_hour: 1             # 01, 09 e 17 UTC (22h, 06h e 14h em Brasília)
 target_vol: 0.20
 vol_window_days: 30
 prior_vol: 0.6
+max_range_24h: 0.5            # guarda (05/12/2026): fora do universo se andou mais de 50% em 24 h
 cost_per_side: 0.0007         # cenário 'misto', o que decidiu a aprovação
 
 strategies:
-  funding_8h: {feature: funding_72h, sign: -1, horizon_h: 8}
-  funding_24h: {feature: funding_72h, sign: -1, horizon_h: 24}
-  momentum_30d_8h: {feature: mom_720h, sign: 1, horizon_h: 8}
+  funding_8h: {feature: funding_72h, sign: -1, horizon_h: 8, stop_loss: 0.06}
+  funding_24h: {feature: funding_72h, sign: -1, horizon_h: 24, stop_loss: 0.12}
+  momentum_30d_8h: {feature: mom_720h, sign: 1, horizon_h: 8, stop_loss: 0.06}
 
 # Só para as ordens consolidadas: quanto do capital vai para cada estratégia.
 allocation: {funding_8h: 0.3333, funding_24h: 0.3333, momentum_30d_8h: 0.3334}
@@ -37,7 +38,10 @@ reference:
   funding_24h: {mean: 0.000830, sd: 0.013491}
   momentum_30d_8h: {mean: 0.000233, sd: 0.007215}
 
-# Ajustes opcionais testados em 04/12/2026 (scripts/cripto/ab_filtros.py e ab_risco.py).
-# Todos DESLIGADOS: nenhum passou no critério (melhorar pesquisa E reservado). Ver
-# data/research/ab/. Para ligar, por estratégia: value_cap (teto de |funding 72h|) e
-# stop_loss (fração de preço contra a posição); global: min_liquidity_usd (volume de 30 dias).
+# Ajustes de risco (rodadas de A/B em data/research/ab/, scripts ab_filtros.py e ab_risco.py).
+# LIGADOS em 05/12/2026, depois do caso EVAA (comprada a 14,0 e a -96% dois dias depois, três
+# períodos seguidos): stop_loss por estratégia (fecha a posição se o preço andar isso contra a
+# abertura do período; sai da carteira, não é "mantida") e max_range_24h (guarda de pico/queda).
+# Custo medido: a média da pesquisa cai (ex.: funding_8h +0,029% -> +0,016% por período); ganho:
+# piores períodos e quedas menores no reservado e no replay. Para desligar, apague as 4 linhas.
+# DESLIGADOS (não ajudaram): min_liquidity_usd, value_cap (teto de funding), idade mínima maior.

@@ -50,13 +50,16 @@ from neural_finance.config import git_version, read_env, resolve
 from neural_finance.journal.store import MEMORY_MODES, Journal
 from neural_finance.live.asset import Reason, explain
 from neural_finance.live.carteira import (
+    Breach,
     Run,
     SignalsConfig,
+    breached_stops,
     consolidate,
     decide_now,
     load_signals_config,
     official_runs,
     slot_at,
+    without_held,
 )
 from neural_finance.live.orders import OrderLine, plan_orders
 from neural_finance.live.relatorio import (
@@ -120,6 +123,7 @@ BRT = timedelta(hours=-3)
 NAMES = {"funding_8h": "Funding 8h", "funding_24h": "Funding 24h",
          "momentum_30d_8h": "Momentum 30d"}  # fmt: skip
 SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
+REMOVALS_FILE = Path("data/janela/retiradas.json")  # posições que você tirou da carteira
 WINDOW_PROFILE = Path("data/janela/edge")  # perfil só da janela: não mexe no seu Edge
 APP_URL = re.compile(r"--app=http://127\.0\.0\.1:(\d+)/")  # a janela no Edge, pela linha de comando
 
@@ -163,6 +167,56 @@ class Snapshot:
     specs: dict[str, tuple[float, float]]  # ativo → (passo do lote, ordem mínima em USDT)
     notes: list[str] = field(default_factory=list)
     tracking: Tracking | None = None  # acompanhamento: faixa, posições, giro e coleta
+    breaches: list[Breach] = field(default_factory=list)  # posições que passaram do stop
+    removed: set[tuple[str, str]] = field(default_factory=set)  # (estratégia, ativo) retirados
+
+
+class Removals:
+    """Posições que você retirou à mão da carteira recomendada ("estão contra").
+
+    Vale só até a próxima decisão da estratégia: a retirada guarda a hora da decisão em que
+    foi feita e some sozinha quando sai uma nova. Só muda a janela (as ordens consolidadas);
+    o registro em papel e o diário não são tocados, para o desempenho continuar honesto.
+    Arquivo: {ativo: {estratégia: hora da decisão em ms}}.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def _read(self) -> dict[str, dict[str, int]]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {s: {k: int(v) for k, v in d.items()} for s, d in raw.items()
+                if isinstance(d, dict)}  # fmt: skip
+
+    def active(self, runs: list[Run]) -> set[tuple[str, str]]:
+        """(estratégia, ativo) retirados que ainda valem na decisão em vigor de cada uma."""
+        stored = self._read()
+        return {(r.strategy, sym) for r in runs for sym, d in stored.items()
+                if d.get(r.strategy) == epoch_ms(r.ts)}  # fmt: skip
+
+    def set(self, symbol: str, on: bool, runs: list[Run]) -> list[str]:
+        """Retira (on) ou devolve o ativo. Devolve as estratégias afetadas."""
+        stored = self._read()
+        current = {r.strategy: epoch_ms(r.ts) for r in runs}
+        held = {r.strategy for r in runs
+                if any(x.symbol == symbol and x.weight for x in r.holdings)}  # fmt: skip
+        if on and not held:
+            raise LookupError(f"{symbol} não está na carteira recomendada agora")
+        stored.pop(symbol, None)
+        if on:
+            stored[symbol] = {k: current[k] for k in held}
+        stored = {  # limpa o que já venceu
+            s: {k: v for k, v in d.items() if current.get(k) == v} for s, d in stored.items()
+        }
+        stored = {s: d for s, d in stored.items() if d}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(stored, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+        return sorted(held) if on else []
 
 
 class Worker:
@@ -175,6 +229,7 @@ class Worker:
         key, secret = read_env("BINANCE_DEMO_API_KEY"), read_env("BINANCE_DEMO_API_SECRET")
         self.account = SignedRest(data.demo_rest_url, key, secret) if key and secret else None
         self.last: Snapshot | None = None
+        self.removals = Removals(resolve(REMOVALS_FILE))
         folder = resolve(cfg.cache_dir) if cfg.cache_dir else None
         self.cache = PanelCache(folder) if folder else None  # só a decisão grava nele
         self.cache_view = PanelCache(folder, writable=False) if folder else None
@@ -262,10 +317,6 @@ class Worker:
         notes: list[str] = []
         now_ms = self.now_ms()
         runs, waiting, tracking = self.decisions(now_ms, notes)
-        target, _, cancelled = (
-            consolidate(runs, self.cfg.allocation, self.cfg.net_min_share) if runs
-            else ({}, {}, set())
-        )  # fmt: skip
 
         positions, equity, connected = None, None, False
         account, rest, prices_from = "sem chave do demo no .env", self.rest, "Binance Futures"
@@ -285,6 +336,17 @@ class Worker:
                 account += " · usando os preços e as moedas do mercado real"
         market = self.market(rest)
         prices = fetch_prices(rest)
+        # posição que já passou do stop sai da carteira recomendada: a ordem vira "fechar"
+        breaches = breached_stops(runs, self.cfg.strategies, prices)
+        for b in breaches:
+            notes.append(f"STOP atingido em {b.symbol} ({name(b.strategy)}): "
+                         f"{b.move * 100:+.1f}% desde {b.entry:g}. Feche a posição")  # fmt: skip
+        removed = self.removals.active(runs)
+        eff = without_held(runs, {(b.strategy, b.symbol) for b in breaches} | removed)
+        target, _, cancelled = (
+            consolidate(eff, self.cfg.allocation, self.cfg.net_min_share) if eff
+            else ({}, {}, set())
+        )  # fmt: skip
         if self.capital:
             capital, source = self.capital, "definido por você"
         elif equity:
@@ -297,7 +359,8 @@ class Worker:
         self.last = Snapshot(now=to_dt(now_ms), runs=runs, waiting=waiting, lines=lines,
                              cancelled=cancelled, capital=capital, capital_source=source,
                              account=account, connected=connected, prices_from=prices_from,
-                             specs=specs, notes=notes, tracking=tracking)  # fmt: skip
+                             specs=specs, notes=notes, tracking=tracking,
+                             breaches=breaches, removed=removed)  # fmt: skip
         return self.last
 
     # o relatório do ciclo (só leitura: quem grava na memória é a tarefa agendada)
@@ -335,6 +398,12 @@ class Worker:
             raise LookupError("o diário está em uso pela tarefa agendada; tente de novo") from exc
         self._memory = (time.monotonic(), body)
         return body
+
+    def set_removed(self, symbol: str, on: bool) -> dict[str, Any]:
+        if self.last is None:
+            raise LookupError("clique em Iniciar primeiro")
+        done = self.removals.set(symbol, on, self.last.runs)
+        return {"ok": True, "ativo": symbol, "retirada": on, "estrategias": [name(n) for n in done]}
 
     # o detalhe de uma moeda
 
@@ -387,12 +456,13 @@ class Worker:
             "agora": end,
             "linha": line_view(line, snap) if line else None,
             "anulado": symbol in snap.cancelled,
+            "retirada": any(s == symbol for _, s in snap.removed),
             "capital": snap.capital,
             "k": cfg.k,
             "k_saida": cfg.k_exit or cfg.k,
             "vol_alvo": cfg.target_vol,
             "min_liquido": cfg.net_min_share,
-            "estrategias": [reason_view(r, cfg, snap) for r in reasons],
+            "estrategias": [reason_view(r, cfg, snap, symbol) for r in reasons],
             "aguardando": waiting_view(snap),
             "precos": prices,
             "funding": funding,
@@ -416,6 +486,14 @@ def line_view(x: OrderLine, snap: Snapshot) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def removed_view(snap: Snapshot) -> list[dict[str, Any]]:
+    """O que você retirou: aparece numa lista para poder desfazer (a linha some das ordens)."""
+    by: dict[str, list[str]] = {}
+    for strategy, symbol in sorted(snap.removed):
+        by.setdefault(symbol, []).append(name(strategy))
+    return [{"ativo": a, "moeda": base_asset(a), "estrategias": n} for a, n in by.items()]
+
+
 def waiting_view(snap: Snapshot) -> list[dict[str, Any]]:
     return waiting_view_of(snap.waiting)
 
@@ -424,7 +502,7 @@ def waiting_view_of(waiting: dict[str, datetime]) -> list[dict[str, Any]]:
     return [{"nome": name(n), "comeca": epoch_ms(t)} for n, t in waiting.items()]
 
 
-def reason_view(r: Reason, cfg: SignalsConfig, snap: Snapshot) -> dict[str, Any]:
+def reason_view(r: Reason, cfg: SignalsConfig, snap: Snapshot, symbol: str) -> dict[str, Any]:
     ref = cfg.reference.get(r.strategy)
     vol = cfg.target_vol / r.exposure if cfg.target_vol and 0 < r.exposure < 1 else None
     return {
@@ -441,6 +519,10 @@ def reason_view(r: Reason, cfg: SignalsConfig, snap: Snapshot) -> dict[str, Any]
         "preco_papel": finite(r.paper_price),
         "media": ref.mean if ref else None, "dp": ref.sd if ref else None,
         "capital_estrategia": cfg.allocation.get(r.strategy, 0.0) * snap.capital,
+        "retirada": (r.strategy, symbol) in snap.removed,
+        "stop": cfg.strategies[r.strategy].stop_loss,
+        "stop_atingido": any(b.strategy == r.strategy and b.symbol == symbol
+                             for b in snap.breaches),
     }  # fmt: skip
 
 
@@ -560,6 +642,7 @@ def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
         "precos_de": snap.prices_from,
         "linhas": lines,
         "anulados": sorted(snap.cancelled),
+        "retiradas": removed_view(snap),
         "avisos": snap.notes,
         "acerto_agora": {"a_favor": favor, "medidas": measured},
         "metricas": metrics_view(snap, cfg),
@@ -897,6 +980,9 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if not self._local() or not self._token_ok(parse_qs(url.query)):
             return
+        if url.path == "/api/retirar":
+            self._retirar(parse_qs(url.query))
+            return
         if url.path != "/api/sair":
             self._reply(404)
             return
@@ -904,6 +990,16 @@ class Handler(BaseHTTPRequestHandler):
         self.server.seen = min(self.server.seen, time.monotonic() - IDLE_EXIT_S + CLOSE_GRACE_S)
         self.server.closing = True
         self._reply(204)
+
+    def _retirar(self, query: dict[str, list[str]]) -> None:
+        symbol = query.get("s", [""])[0]
+        if not SYMBOL.match(symbol):
+            self._reply(400, json.dumps({"erro": "ativo inválido"}).encode(), "application/json")
+            return
+        self.server.seen, self.server.closing = time.monotonic(), False
+        on = query.get("desfazer", ["0"])[0] != "1"
+        body = self.server.call(self.server.worker.set_removed, symbol, on)
+        self._reply(200, json.dumps(body, allow_nan=False).encode(), "application/json")
 
     def do_GET(self) -> None:
         if not self._local():

@@ -32,6 +32,7 @@ from neural_finance.features.cross_section import (
     eligible,
     forward_returns,
     forward_stops,
+    range_24h,
 )
 from neural_finance.live.carteira import SignalsConfig, load_signals_config
 from neural_finance.venues.binance.config import load_crypto_config
@@ -52,6 +53,7 @@ class Variant:
     funding_cap: float | None = None  # |funding 72h| máximo (só estratégias de funding)
     stop8: float | None = None  # stop das estratégias de 8 h
     stop24: float | None = None  # stop da estratégia de 24 h
+    range_cap: float | None = None  # fora do universo se a faixa de preço de 24 h passar disso
 
 
 BASE = Variant("base")
@@ -66,6 +68,10 @@ GRID = [
     replace(BASE, name="stop 4% / 8%", stop8=0.04, stop24=0.08),
     replace(BASE, name="stop 6% / 12%", stop8=0.06, stop24=0.12),
     # combinação fixada antes: um valor médio de cada ajuste
+    # rodada 2 (05/12/2026), depois do caso EVAA (-68% em 8 h, 3 períodos seguidos). Fixada antes:
+    replace(BASE, name="guarda 24h 50%", range_cap=0.5),
+    replace(BASE, name="guarda 24h 100%", range_cap=1.0),
+    Variant("GUARDA50+STOP", range_cap=0.5, stop8=0.06, stop24=0.12),
     Variant("COMBO", age_days=120, min_liquidity=0.5e9, funding_cap=0.01, stop8=0.06, stop24=0.12),
 ]
 
@@ -81,6 +87,7 @@ def simulate(
     slots = slots[(slots >= 60 * 24) & (slots + h < len(panel.hours))]
     mask = eligible(panel, slots, cfg.universe_top, v.age_days * 24, v.min_liquidity)
     value = feats[s.feature][slots]
+    mask = cap_extremes(feats["range_24h"][slots], mask, v.range_cap)
     if s.feature.startswith("funding"):
         mask = cap_extremes(value, mask, v.funding_cap)
     score = s.sign * cross_rank(value, mask)
@@ -97,16 +104,16 @@ def simulate(
     return ts, net, sum(x.stopped for x in steps)
 
 
-def stats(net: np.ndarray, per_year: float) -> tuple[int, float, float, float, float]:
-    """(períodos, média, t, Sharpe anual, queda máxima) de uma série de retornos por período."""
+def stats(net: np.ndarray, per_year: float) -> tuple[int, float, float, float, float, float]:
+    """(períodos, média, t, Sharpe anual, queda máxima, pior período) de uma série por período."""
     n = len(net)
     if n < 2 or net.std(ddof=1) == 0:
-        return n, 0.0, 0.0, 0.0, 0.0
+        return n, 0.0, 0.0, 0.0, 0.0, 0.0
     sd = net.std(ddof=1)
     equity = np.cumsum(net)
     dd = float((np.maximum.accumulate(np.maximum(equity, 0)) - equity).max())
     return n, float(net.mean()), float(net.mean() / (sd / np.sqrt(n))), float(
-        net.mean() / sd * np.sqrt(per_year)), dd  # fmt: skip
+        net.mean() / sd * np.sqrt(per_year)), dd, float(net.min())  # fmt: skip
 
 
 def main() -> None:
@@ -120,7 +127,7 @@ def main() -> None:
     t0 = time.monotonic()
     symbols = json.loads((data.root / "_universe" / "candidates.json").read_text())["candidates"]
     panel = load_panel(data.root, symbols, args.desde, date(2026, 12, 1))
-    feats = compute_features(panel)
+    feats = {**compute_features(panel), "range_24h": range_24h(panel)}
     print(f"Painel: {panel.shape[0]:,} h × {panel.shape[1]} ativos, de {args.desde} a "
           f"{str(panel.hours[-1])[:10]} ({time.monotonic() - t0:.0f} s)\n")  # fmt: skip
 
@@ -129,7 +136,7 @@ def main() -> None:
         per_year = cfg.periods_per_year(name)
         print(f"== {name}  (líquido por período, em %; t contra zero; S = Sharpe anual)")
         head = f"{'variante':<20}" + "".join(
-            f"| {w:<9} n    média     t     S   queda " for w in WINDOWS
+            f"| {w:<9} n    média     t     S   queda  pior " for w in WINDOWS
         ) + "| paradas"
         print(head)
         for v in GRID:
@@ -137,10 +144,10 @@ def main() -> None:
             cells, rec = [], {}
             for w, (a, b) in WINDOWS.items():
                 sel = (ts >= np.datetime64(a, "ms")) & (ts < np.datetime64(b, "ms"))
-                n, mean, t, sharpe, dd = stats(net[sel], per_year)
+                n, mean, t, sharpe, dd, worst = stats(net[sel], per_year)
                 cells.append(f"| {'':<9} {n:<4} {mean * 100:+7.3f} {t:+5.1f} {sharpe:+5.1f} "
-                             f"{dd * 100:5.1f}% ")  # fmt: skip
-                rec[w] = {"n": n, "mean": mean, "t": t, "sharpe": sharpe, "dd": dd}
+                             f"{dd * 100:5.1f}% {worst * 100:+5.1f}% ")  # fmt: skip
+                rec[w] = {"n": n, "mean": mean, "t": t, "sharpe": sharpe, "dd": dd, "worst": worst}
             print(f"{v.name:<20}" + "".join(cells) + f"| {stopped}")
             out.setdefault(name, {})[v.name] = rec
         print()

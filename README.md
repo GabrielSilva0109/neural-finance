@@ -112,6 +112,7 @@ uv run python scripts/iniciar.py b3 buracos --dia 2026-12-01
 | `gravar` | Records trades, best bid/ask and mark price/funding live; reconnects on its own |
 | `buracos` | Reports data gaps and disconnections for a UTC day |
 | `universo` | Builds the perpetual universe (delisted included) and downloads 1 h bars and funding |
+| `metrics` | Downloads positioning data (open interest, long/short ratios) only for the assets the portfolio actually uses (resumable) |
 | `fase1` / `carteira` | Research: one asset at a time, then the long/short portfolio |
 | `sinais` | **Phase 3** — paper signals written to the journal (`--loop`, `--simular`, `--capital`) |
 | `acompanhamento` | Paper results vs. the backtest band, hit rate, turnover, last data collection |

@@ -43,6 +43,8 @@ class Signal(BaseModel):
 class ModelCfg(BaseModel):
     train_months: int = 12
     step_h: int = 8
+    seq_len: int = 12  # passos de 8 h que a rede convolucional enxerga (4 dias)
+    seeds: int = 3  # redes treinadas por janela, com a previsão em média
 
 
 class Cost(BaseModel):
@@ -96,12 +98,24 @@ def grid_rows(panel, start: date, step_h: int, first_hour: int) -> np.ndarray:
     return np.flatnonzero(after & ((hours - first_hour) % step_h == 0))
 
 
-def model_scores(cfg, panel, ranks, horizon, rows_8h, mask_8h, ret, fund) -> np.ndarray:
-    """Previsões fora da amostra em `rows_8h` (walk-forward mensal com purga)."""
+REDES = {"rede_mlp": "mlp", "rede_cnn": "cnn"}  # sinal -> tipo em models/rede.py
+
+
+def model_scores(
+    cfg, panel, ranks, horizon, rows_8h, mask_8h, ret, fund, rede: str | None = None
+) -> np.ndarray:
+    """Previsões fora da amostra em `rows_8h` (walk-forward mensal com purga).
+
+    `rede=None`: LightGBM (o baseline). `rede="mlp"` ou `"cnn"`: a rede da fase 2, com o mesmo
+    alvo, as mesmas janelas de treino e teste e a mesma purga.
+    """
     import lightgbm as lgb
+
+    from neural_finance.models.rede import Rede, RedeParams, build_sequences
 
     n_r, n_s = mask_8h.shape
     x = np.stack([ranks[f][rows_8h] for f in FEATURES], axis=-1)  # (linhas, ativos, feats)
+    seq_len = cfg.model.seq_len if rede == "cnn" else 1
     target = ret - np.nan_to_num(fund)
     y = cross_rank(target, mask_8h & np.isfinite(target)) - 0.5
     r_idx, s_idx = np.nonzero(mask_8h & np.isfinite(y))
@@ -116,13 +130,24 @@ def model_scores(cfg, panel, ranks, horizon, rows_8h, mask_8h, ret, fund) -> np.
         if len(f.train_idx) < 2000:
             continue
         tr = f.train_idx
-        model = lgb.LGBMRegressor(**MODEL_PARAMS, random_state=0)
-        model.fit(x[r_idx[tr], s_idx[tr]], y[r_idx[tr], s_idx[tr]])
         t0 = np.datetime64(f.test_start.isoformat(), "ms")
         t1 = np.datetime64(f.test_end.isoformat(), "ms")
         te = np.flatnonzero((all_ts >= t0) & (all_ts < t1))
-        if len(te):
-            score[all_r[te], all_s[te]] = model.predict(x[all_r[te], all_s[te]])
+        if rede is None:
+            model = lgb.LGBMRegressor(**MODEL_PARAMS, random_state=0)
+            model.fit(x[r_idx[tr], s_idx[tr]], y[r_idx[tr], s_idx[tr]])
+            if len(te):
+                score[all_r[te], all_s[te]] = model.predict(x[all_r[te], all_s[te]])
+        else:
+            net = Rede(RedeParams(kind=rede, seeds=cfg.model.seeds))
+            net.fit(
+                build_sequences(x, r_idx[tr], s_idx[tr], seq_len), y[r_idx[tr], s_idx[tr]],
+                ts[tr], exit_ts[tr],
+            )  # fmt: skip
+            if len(te):
+                score[all_r[te], all_s[te]] = net.predict(
+                    build_sequences(x, all_r[te], all_s[te], seq_len)
+                )
     return score
 
 
@@ -181,10 +206,13 @@ def main() -> None:
                 warnings.simplefilter("ignore", RuntimeWarning)  # linhas sem universo
                 scores["combo"] = np.nanmean(np.stack(list(scores.values())), axis=0)
         wanted = cfg.run_signals or [*scores, "modelo"]
-        if "modelo" in wanted:
-            scores["modelo"] = model_scores(
-                cfg, panel, ranks, horizon, rows_8h, mask_8h, ret8, fund8
-            )
+        for name in ("modelo", *REDES):
+            if name in wanted:
+                t2 = time.monotonic()
+                scores[name] = model_scores(
+                    cfg, panel, ranks, horizon, rows_8h, mask_8h, ret8, fund8, REDES.get(name)
+                )
+                print(f"   {name}: treinado em {time.monotonic() - t2:.0f} s")
         scores = {name: scores[name] for name in wanted}
         per_year = 365 * 24 / horizon
 

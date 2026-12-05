@@ -8,11 +8,16 @@ Destino: data/raw/binance/um/<PAR>/hist_<tipo>/date=<período>.parquet.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
+import ssl
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -104,15 +109,66 @@ def _get(url: str, timeout: float, attempts: int = 4) -> bytes:
     raise AssertionError("inalcançável")
 
 
-def download(f: HistoryFile, base: str, root: Path, timeout: float = 120) -> str:
-    """Baixa, confere e grava. Devolve 'ok', 'existe' ou 'ausente' (ainda não publicado)."""
+class KeepAliveGet:
+    """GET que reaproveita a conexão de cada thread, no lugar de abrir uma por requisição.
+
+    Para dezenas de milhares de arquivos pequenos (os metrics são um .zip de uns 15 kB por dia e
+    por ativo, mais o .CHECKSUM), o tempo vai quase todo na conexão TLS: reaproveitá-la fez o
+    download rodar de 2,5 a 9 vezes mais rápido. Mesma interface de `_get` (e o mesmo
+    `urllib.error.HTTPError` para status diferente de 200, que `download` já trata). Não segue
+    redirecionamentos: a data.binance.vision serve os arquivos direto.
+    """
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+        self._context = ssl.create_default_context()
+
+    def _connect(self, scheme: str, netloc: str, timeout: float) -> http.client.HTTPConnection:
+        if scheme == "https":
+            return http.client.HTTPSConnection(netloc, timeout=timeout, context=self._context)
+        return http.client.HTTPConnection(netloc, timeout=timeout)
+
+    def __call__(self, url: str, timeout: float, attempts: int = 4) -> bytes:
+        parts = urllib.parse.urlsplit(url)
+        target = parts.path + (f"?{parts.query}" if parts.query else "")
+        for i in range(attempts):
+            conn = getattr(self._local, "conn", None)
+            if conn is None:
+                conn = self._local.conn = self._connect(parts.scheme, parts.netloc, timeout)
+            try:
+                conn.request("GET", target)
+                resp = conn.getresponse()
+                body = resp.read()
+            except (http.client.HTTPException, OSError):
+                conn.close()  # o servidor pode ter fechado a conexão parada: abre outra
+                self._local.conn = None
+                if i == attempts - 1:
+                    raise
+                if i:
+                    time.sleep(2**i)
+                continue
+            if resp.status != 200:
+                raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, None)
+            return body
+        raise AssertionError("inalcançável")
+
+
+def download(
+    f: HistoryFile, base: str, root: Path, timeout: float = 120,
+    get: Callable[[str, float], bytes] = _get,
+) -> str:  # fmt: skip
+    """Baixa, confere e grava. Devolve 'ok', 'existe' ou 'ausente' (ainda não publicado).
+
+    `get`: como buscar uma URL. O padrão abre uma conexão por requisição; para muitos arquivos
+    passe uma `KeepAliveGet()` compartilhada entre as threads.
+    """
     target = f.target(root)
     if target.exists():
         return "existe"
     url = f.url(base)
     try:
-        payload = _get(url, timeout)
-        checksum = _get(url + ".CHECKSUM", timeout).decode()
+        payload = get(url, timeout)
+        checksum = get(url + ".CHECKSUM", timeout).decode()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return "ausente"

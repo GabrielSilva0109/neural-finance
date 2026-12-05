@@ -26,10 +26,14 @@ from neural_finance.venues.binance.history import HistoryFile, download
 from neural_finance.venues.binance.universe import all_usdt_perps, available_months
 
 
-def fetch(jobs: list[HistoryFile], base: str, root, workers: int, label: str) -> None:
+def fetch(
+    jobs: list[HistoryFile], base: str, root, workers: int, label: str, get=None
+) -> None:
+    """Baixa os arquivos em paralelo. `get`: uma `KeepAliveGet()` para muitos arquivos pequenos."""
     counts: dict[str, int] = {}
+    extra = {"get": get} if get is not None else {}
     with ThreadPoolExecutor(workers) as pool:
-        futures = [pool.submit(download, f, base, root) for f in jobs]
+        futures = [pool.submit(download, f, base, root, **extra) for f in jobs]
         for i, fut in enumerate(futures, 1):
             try:
                 status = fut.result()

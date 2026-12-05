@@ -31,6 +31,11 @@ from neural_finance.features.cross_section import (
     eligible,
     forward_returns,
 )
+from neural_finance.features.positioning import (
+    POSITIONING,
+    load_positioning,
+    positioning_features,
+)
 from neural_finance.training.walkforward import walk_forward
 from neural_finance.venues.binance.config import load_crypto_config
 from neural_finance.venues.binance.panel import load_panel
@@ -100,22 +105,37 @@ def grid_rows(panel, start: date, step_h: int, first_hour: int) -> np.ndarray:
 
 
 REDES = {"rede_mlp": "mlp", "rede_cnn": "cnn"}  # sinal -> tipo em models/rede.py
+POS_SUFFIX = "_pos"  # "modelo_pos", "rede_mlp_pos"...: as 14 features mais as de posicionamento
+
+
+def model_spec(name: str) -> tuple[str | None, list[str]] | None:
+    """(tipo da rede ou None para o LightGBM, features) de um sinal de modelo.
+
+    `modelo`, `rede_mlp` e `rede_cnn` usam as 14 features; com o sufixo `_pos` ganham as de
+    posicionamento. Devolve None se `name` não for um modelo (é um fator ou a combinação).
+    """
+    base = name.removesuffix(POS_SUFFIX)
+    if base != "modelo" and base not in REDES:
+        return None
+    return REDES.get(base), (FEATURES + POSITIONING if name.endswith(POS_SUFFIX) else FEATURES)
 
 
 def model_scores(
-    cfg, panel, ranks, horizon, rows_8h, mask_8h, ret, fund, rede: str | None = None
-) -> np.ndarray:
+    cfg, panel, ranks, horizon, rows_8h, mask_8h, ret, fund,
+    rede: str | None = None, features: list[str] = FEATURES,
+) -> np.ndarray:  # fmt: skip
     """Previsões fora da amostra em `rows_8h` (walk-forward mensal com purga).
 
     `rede=None`: LightGBM (o baseline). `rede="mlp"` ou `"cnn"`: a rede da fase 2, com o mesmo
-    alvo, as mesmas janelas de treino e teste e a mesma purga.
+    alvo, as mesmas janelas de treino e teste e a mesma purga. `features`: quais percentis
+    entram (as 14 de sempre, ou elas mais as de posicionamento).
     """
     import lightgbm as lgb
 
     from neural_finance.models.rede import Rede, RedeParams, build_sequences
 
     n_r, n_s = mask_8h.shape
-    x = np.stack([ranks[f][rows_8h] for f in FEATURES], axis=-1)  # (linhas, ativos, feats)
+    x = np.stack([ranks[f][rows_8h] for f in features], axis=-1)  # (linhas, ativos, feats)
     seq_len = cfg.model.seq_len if rede == "cnn" else 1
     target = ret - np.nan_to_num(fund)
     y = cross_rank(target, mask_8h & np.isfinite(target)) - 0.5
@@ -186,10 +206,31 @@ def main() -> None:
     # base de 8 h para o modelo; as grades de cada horizonte são subconjuntos dela
     rows_8h = grid_rows(panel, cfg.panel_start + timedelta(days=60), 8, cfg.rebalance_hour)
     mask_8h = eligible(panel, rows_8h, cfg.universe_top, cfg.min_history_days * 24)
-    ranks = {f: np.full(panel.shape, np.nan) for f in FEATURES}
-    for f in FEATURES:
+    need_pos = any(n.endswith(POS_SUFFIX) for n in cfg.run_signals or [])
+    if need_pos:
+        t_pos = time.monotonic()
+        metrics = load_positioning(data.root, panel.symbols, cfg.panel_start, cfg.holdout_start)
+        feats.update(positioning_features(panel, metrics))
+        print(
+            f"Posicionamento: {len(metrics)} ativos com leituras. "
+            f"({time.monotonic() - t_pos:.0f} s)"
+        )
+        del metrics
+    names = FEATURES + (POSITIONING if need_pos else [])
+    ranks = {f: np.full(panel.shape, np.nan) for f in names}
+    for f in names:
         ranks[f][rows_8h] = cross_rank(feats[f][rows_8h], mask_8h)
+    del feats
     print(f"Universo médio por rebalanceamento: {mask_8h.sum(1).mean():.1f} ativos.")
+    if need_pos:  # só presença de dado, sem olhar retorno: não decide nada
+        before = (panel.hours[rows_8h] < np.datetime64(cfg.eval_start.isoformat(), "ms"))[:, None]
+        print("Cobertura do posicionamento entre os elegíveis (antes de "
+              f"{cfg.eval_start} / depois):")  # fmt: skip
+        for f in POSITIONING:
+            have = np.isfinite(ranks[f][rows_8h])
+            pre = have[mask_8h & before].mean()
+            post = have[mask_8h & ~before].mean()
+            print(f"   {f:17s} {pre:5.0%} / {post:5.0%}")
 
     eval_from = np.datetime64(cfg.eval_start.isoformat(), "ms")
     report_from = np.datetime64((cfg.report_from or cfg.eval_start).isoformat(), "ms")
@@ -208,11 +249,12 @@ def main() -> None:
                 warnings.simplefilter("ignore", RuntimeWarning)  # linhas sem universo
                 scores["combo"] = np.nanmean(np.stack(list(scores.values())), axis=0)
         wanted = cfg.run_signals or [*scores, "modelo"]
-        for name in ("modelo", *REDES):
-            if name in wanted:
+        for name in wanted:
+            spec = model_spec(name)
+            if spec is not None:
                 t2 = time.monotonic()
                 scores[name] = model_scores(
-                    cfg, panel, ranks, horizon, rows_8h, mask_8h, ret8, fund8, REDES.get(name)
+                    cfg, panel, ranks, horizon, rows_8h, mask_8h, ret8, fund8, *spec
                 )
                 print(f"   {name}: treinado em {time.monotonic() - t2:.0f} s")
         scores = {name: scores[name] for name in wanted}

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 import warnings
 from datetime import UTC, date, datetime, timedelta
@@ -163,6 +164,7 @@ def passes(s: dict, halves: tuple[float, float], c: Criteria) -> bool:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")  # "✓" e "—" quebram em pipe no Windows (cp1252)
     parser = argparse.ArgumentParser(description=__doc__)
     latest = sorted(p.stem for p in (CONFIGS / "cripto").glob("carteira_r*.yaml"))[-1]
     parser.add_argument("--config", default=latest)

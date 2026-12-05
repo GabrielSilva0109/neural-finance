@@ -1,0 +1,77 @@
+# Rodada 6 (05/12/2026): fase 2 com posicionamento.
+# Grade fixada ANTES de rodar; não mudar depois de ver o resultado.
+#
+# Hipótese: o posicionamento (open interest e razão long/short), dado que a carteira ainda não
+# usa, dá ao modelo o que as 14 features de preço, volume e funding não davam. Na rodada 5 nem o
+# LightGBM nem as redes passaram no critério com essas 14.
+#
+# Tudo igual à rodada 5: universo, k, faixa de tolerância, escala de risco, custos, critério,
+# janelas do walk-forward e parâmetros do LightGBM e das redes. Só muda o conjunto de features:
+# as 14 de sempre mais 7 de posicionamento (src/neural_finance/features/positioning.py):
+# oi_chg_24h, oi_chg_168h, oi_to_volume, global_ls, top_ls_positions, top_ls_accounts e
+# top_vs_global. O sufixo _pos nos sinais quer dizer "com posicionamento".
+#
+# Candidatos novos: modelo_pos, rede_mlp_pos e rede_cnn_pos, nos 2 horizontes (6 combinações no
+# custo que decide). `funding` e `modelo` (14 features) entram só como régua e têm de repetir
+# exatamente os números da rodada 5 (Sharpe 1,1713 e 1,1754 no funding; -0,2456 e -0,2302 no
+# modelo, a 8 e 24 h, custo misto). Se não repetirem, há erro no código novo e a rodada vale nada.
+# O período reservado (a partir de 01/06/2026) já foi usado na rodada 4 e não é lido aqui; os
+# metrics só foram baixados até 31/05/2026.
+#
+# Regras de decisão, definidas antes:
+#  1. Aprovada = passa no critério abaixo no custo 'misto' (o mesmo da rodada 4).
+#  2. A rede só vale se, além de aprovada, tiver Sharpe maior que o modelo_pos no mesmo
+#     horizonte (regra 3 da arquitetura: a rede precisa ganhar do baseline).
+#  3. O posicionamento "ajudou" se o modelo_pos tiver Sharpe maior que o modelo nos dois
+#     horizontes.
+#  4. São 6 candidatos novos, então uma aprovação isolada pode ser sorte. Aprovada vale como
+#     candidata para os sinais em papel (fase 3), nunca para operar direto.
+#  5. Cobertura: entre os elegíveis, a partir de 2023, cada feature de posicionamento tem de
+#     existir em pelo menos 80% (impresso no começo da rodada, sem olhar retorno). Abaixo disso a
+#     rodada é inconclusiva. Antes de 2023 faltam por natureza os long/short dos grandes traders,
+#     que a Binance só passou a publicar no fim de 2022: ali o LightGBM usa o valor ausente e a
+#     rede recebe 0 neutro.
+#  6. Se nada passar, fica registrado que esse posicionamento, nestes formatos, não resolve, e a
+#     pesquisa de modelo sobre dados públicos desta carteira para por aqui.
+panel_start: "2021-11-01"
+eval_start: "2023-01-01"
+holdout_start: "2026-06-01"
+
+universe_top: 30
+min_history_days: 60
+k: 5
+k_exit: 10
+horizons_h: [8, 24]
+rebalance_hour: 1
+
+signals:
+  momentum_7d: {feature: mom_168h, sign: 1}
+  momentum_30d: {feature: mom_720h, sign: 1}
+  reversao_1d: {feature: mom_24h, sign: -1}
+  funding: {feature: funding_72h, sign: -1}
+combo: true
+model:
+  train_months: 12
+  step_h: 8
+  seq_len: 12               # 12 passos de 8 h = 4 dias para a rede convolucional
+  seeds: 3                  # 3 redes por janela, previsão em média
+run_signals: [funding, modelo, modelo_pos, rede_mlp_pos, rede_cnn_pos]
+
+target_vol: 0.20
+vol_window_days: 30
+prior_vol: 0.6
+
+costs:
+  - {name: taker, per_side: 0.0010}
+  - {name: misto, per_side: 0.0007}   # decide
+  - {name: maker, per_side: 0.0004}
+decision_cost: misto
+
+criteria:
+  min_sharpe: 1.0
+  min_months_positive: 0.55
+  max_top5_share: 0.5
+  both_halves_positive: true
+  max_drawdown: 0.35
+
+output: data/research/cripto

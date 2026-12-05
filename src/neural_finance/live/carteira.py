@@ -35,6 +35,7 @@ from neural_finance.backtest.portfolio import (
 )
 from neural_finance.config import load_yaml
 from neural_finance.features.cross_section import (
+    Stops,
     cap_extremes,
     compute_features,
     cross_rank,
@@ -328,6 +329,7 @@ class Decided:
     n_extra: int  # ativos que só entraram por estarem em carteira
     fetch: FetchStats
     quality: Quality
+    rebuilt: dict[str, tuple[int, int]] = field(default_factory=dict)  # (apagadas, refeitas)
 
 
 def decide_now(
@@ -339,6 +341,7 @@ def decide_now(
     git: str,
     redo: bool = False,
     cache: PanelCache | None = None,
+    rebuild: bool = False,
 ) -> Decided:
     """Baixa o painel (só o que falta, com cache) e toma (ou lê) a decisão oficial da hora
     de cada estratégia. A coleta e a qualidade dos dados ficam no diário."""
@@ -349,9 +352,11 @@ def decide_now(
     quality = panel_quality(panel)
     journal.write_fetch(fetch_record(panel, fetch, quality, now, git))
     prep = Prepared.build(panel, market.tradable)
-    runs, waiting = [], {}
+    runs, waiting, rebuilt = [], {}, {}  # rebuilt: estratégia → (apagadas, refeitas)
     for name, s in cfg.strategies.items():
         with journal.transaction():
+            if rebuild:
+                rebuilt[name] = rebuild_replay(journal, cfg, name, prep, now, git)
             if redo:
                 journal.delete_from(name, slot_at(now, s.horizon_h, cfg.rebalance_hour))
             run = run_strategy(journal, cfg, name, prep, now, git)
@@ -359,7 +364,7 @@ def decide_now(
             waiting[name] = starts_at(cfg, name, now)
         else:
             runs.append(run)
-    return Decided(runs, waiting, panel, len(top), len(extra), fetch, quality)
+    return Decided(runs, waiting, panel, len(top), len(extra), fetch, quality, rebuilt)
 
 
 def fetch_record(panel: Panel, f: FetchStats, q: Quality, now: datetime, git: str) -> Fetch:
@@ -399,6 +404,62 @@ def official_runs(
     return runs, pending, waiting
 
 
+def _series(
+    cfg: SignalsConfig, s: Strategy, prep: Prepared, tau: datetime
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray,
+           Stops | None]:  # fmt: skip
+    """O que a estratégia vê em cada rebalanceamento do painel até `tau`: (linhas, horas,
+    universo, feature, nota, retorno futuro, funding futuro, resultado com stop). É o mesmo
+    cálculo do backtest, usado tanto na decisão da hora quanto na reconstrução."""
+    p, h = prep.panel, s.horizon_h
+    tau64 = np.datetime64(tau, "ms")
+    min_h = cfg.min_history_days * 24
+    slots = np.flatnonzero(
+        ((_epoch_hours(p.hours) - cfg.rebalance_hour) % h == 0) & (p.hours <= tau64)
+    )
+    slots = slots[slots >= min_h]  # antes disso o painel não mede o histórico mínimo
+    if len(slots) == 0 or p.hours[slots[-1]] != tau64:
+        raise RuntimeError(f"o painel não cobre o rebalanceamento de {tau:%Y-%m-%d %H:%M} UTC")
+    mask = eligible(p, slots, cfg.universe_top, min_h, cfg.min_liquidity_usd)
+    value = prep.feats[s.feature][slots]
+    mask = cap_extremes(value, mask, s.value_cap)
+    mask = cap_extremes(prep.feats["range_24h"][slots], mask, cfg.max_range_24h)
+    score = s.sign * cross_rank(value, mask)
+    ret, fund = forward_returns(p, slots, h)
+    stops = forward_stops(p, slots, h, s.stop_loss) if s.stop_loss else None
+    return slots, p.hours[slots], mask, value, score, ret, fund, stops
+
+
+def rebuild_replay(
+    journal: Journal, cfg: SignalsConfig, name: str, prep: Prepared, now: datetime, git: str
+) -> tuple[int, int]:
+    """Refaz a reconstrução anterior à primeira decisão em papel com o painel de agora.
+
+    Corrige o viés de painéis antigos (poucas moedas, escolhidas pelo volume do dia em que a
+    reconstrução foi feita). Só mexe em linhas 'replay' anteriores à primeira decisão em
+    papel, que ficam como estão. Devolve (apagadas, refeitas): a reconstrução nova só chega
+    até onde o painel de agora alcança, então pode refazer menos do que apagou."""
+    first = journal.first_decision(name, "paper")
+    if first is None:
+        return 0, 0  # sem papel ainda: a primeira execução já monta a reconstrução com este painel
+    s = cfg.strategies[name]
+    p = prep.panel
+    slots, times, mask, value, score, ret, fund, stops = _series(cfg, s, prep, first.ts)
+    idx = np.arange(0, len(times) - 1)  # a última linha é a primeira decisão em papel
+    removed = journal.delete_replay_before(name, first.ts)
+    steps = iter_portfolio(
+        times[idx], score[idx], mask[idx], ret[idx], fund[idx], cfg.k, cfg.cost_per_side,
+        cfg.k_exit, cfg.target_vol, cfg.periods_per_year(name), cfg.vol_window(name),
+        cfg.prior_vol, state=State.empty(len(p.symbols)),
+        stops=stops.rows(idx) if stops is not None else None,
+    )  # fmt: skip
+    for i, step in zip(idx, steps, strict=True):
+        _write_replay(
+            journal, name, s.horizon_h, step, p, slots[i], score[i], value[i], mask[i], git, now
+        )
+    return removed, len(idx)
+
+
 def run_strategy(
     journal: Journal,
     cfg: SignalsConfig,
@@ -422,22 +483,7 @@ def run_strategy(
     p = prep.panel
     n = len(p.symbols)
     col = {sym: j for j, sym in enumerate(p.symbols)}
-    tau64 = np.datetime64(tau, "ms")
-    min_h = cfg.min_history_days * 24
-    slots = np.flatnonzero(
-        ((_epoch_hours(p.hours) - cfg.rebalance_hour) % h == 0) & (p.hours <= tau64)
-    )
-    slots = slots[slots >= min_h]  # antes disso o painel não mede o histórico mínimo
-    if len(slots) == 0 or p.hours[slots[-1]] != tau64:
-        raise RuntimeError(f"o painel não cobre o rebalanceamento de {tau:%Y-%m-%d %H:%M} UTC")
-    times = p.hours[slots]
-    mask = eligible(p, slots, cfg.universe_top, min_h, cfg.min_liquidity_usd)
-    value = prep.feats[s.feature][slots]
-    mask = cap_extremes(value, mask, s.value_cap)
-    mask = cap_extremes(prep.feats["range_24h"][slots], mask, cfg.max_range_24h)
-    score = s.sign * cross_rank(value, mask)
-    ret, fund = forward_returns(p, slots, h)
-    stops = forward_stops(p, slots, h, s.stop_loss) if s.stop_loss else None
+    slots, times, mask, value, score, ret, fund, stops = _series(cfg, s, prep, tau)
     run = Run(name, tau, True, None, [], previous)  # type: ignore[arg-type]
 
     # 1-2. estado do diário e fechamento do período anterior

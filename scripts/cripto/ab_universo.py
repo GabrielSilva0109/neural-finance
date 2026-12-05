@@ -41,8 +41,10 @@ WINDOWS = {"replay": ("2026-10-15", "2026-12-01"), "6 meses": ("2026-06-01", "20
 
 
 def subset(p: Panel, cols: np.ndarray) -> Panel:
-    return Panel(p.hours, [p.symbols[j] for j in cols], p.open[:, cols], p.close[:, cols],
-                 p.quote_volume[:, cols], p.taker_buy_quote[:, cols], p.funding[:, cols])  # fmt: skip
+    return Panel(
+        p.hours, [p.symbols[j] for j in cols], p.open[:, cols], p.close[:, cols],
+        p.quote_volume[:, cols], p.taker_buy_quote[:, cols], p.funding[:, cols],
+    )  # fmt: skip
 
 
 def main() -> None:
@@ -67,7 +69,8 @@ def main() -> None:
         feats = {**compute_features(sub), "range_24h": range_24h(sub)}
         row = {}
         for w, (a, b) in WINDOWS.items():
-            sel = (full.hours[slots] >= np.datetime64(a, "ms")) & (full.hours[slots] < np.datetime64(b, "ms"))
+            at = full.hours[slots]
+            sel = (at >= np.datetime64(a, "ms")) & (at < np.datetime64(b, "ms"))
             inter = np.array([ref_mask[i, cols][mask[i]].sum() if mask[i].any() else 0
                               for i in np.flatnonzero(sel)])  # fmt: skip
             truth = ref_mask[sel].sum(1).clip(min=1)

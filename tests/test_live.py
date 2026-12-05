@@ -371,3 +371,95 @@ def test_stopped_position_leaves_the_book_and_stop_levels_are_reported():
     assert [x.weight for x in kept] == [0.0, 0.0, 0.05]
     off = {"fund8": strategies["fund8"].model_copy(update={"stop_loss": None})}
     assert breached_stops([run], off, prices) == []
+
+
+def test_delete_replay_before_only_touches_old_replay_rows(tmp_path):
+    t0 = datetime(2026, 12, 1, 1)
+    hold = [Holding("AUSDT", 1.0, -0.002, 0.1, 0.05, 2.0)]
+    with Journal.open(tmp_path / "j.duckdb") as j:
+        for k, mode in enumerate(["replay", "replay", "replay", "paper"]):
+            ts = t0 + timedelta(hours=8 * k)
+            j.write_decision(Decision("x", ts, mode, 8, 0.5, 0.001, 1), 0.4, 0.1, 10, "g", ts, hold)
+            j.write_outcome("x", ts, ts + timedelta(hours=8), 0.01, 0.001, 0.001, 0.02, 1)
+            j.write_asset_results([("x", ts, "AUSDT", 1, 0.05, 2.0, 2.1, 0.05, 0.0, 0.002, 0.0)])
+            j.write_cycle_report("x", ts, ts, 0, 0.01, 0.001, 0.001, 0.008, 1)
+        j.write_decision(  # a mesma hora em outra estratégia não pode ser tocada
+            Decision("y", t0, "replay", 8, 0.5, 0.001, 1), 0.4, 0.1, 10, "g", t0, hold
+        )
+        cutoff = t0 + timedelta(hours=16)  # apaga os dois primeiros, o terceiro fica
+        assert j.delete_replay_before("x", cutoff) == 2
+        left = j.con.execute("SELECT ts, mode FROM decisions WHERE strategy = 'x' ORDER BY ts")
+        assert [m for _, m in left.fetchall()] == ["replay", "paper"]
+        for table in ("outcomes", "asset_results", "cycle_reports", "positions"):
+            n = j.con.execute(f"SELECT count(*) FROM {table} WHERE strategy = 'x'").fetchone()[0]
+            assert n == 2, table  # só o replay do corte e o papel
+        other = j.con.execute("SELECT count(*) FROM decisions WHERE strategy = 'y'").fetchone()
+        assert other == (1,)
+        assert j.first_decision("x", "paper").ts == t0 + timedelta(hours=24)
+        assert j.first_decision("x", "replay").ts == cutoff
+        assert j.delete_replay_before("x", cutoff) == 0  # repetir não apaga mais nada
+
+
+def test_rebuild_replay_with_the_full_panel_fixes_a_biased_replay(tmp_path):
+    from neural_finance.live.carteira import rebuild_replay
+
+    p, cfg = make_panel(), make_cfg(tmp_path)
+    cols = [0, 1, 2, 3, 4, 5, 6, 7]  # o painel enviesado do dia: só 8 das 12 moedas
+    biased = Panel(
+        p.hours, [p.symbols[j] for j in cols], p.open[:, cols], p.close[:, cols],
+        p.quote_volume[:, cols], p.taker_buy_quote[:, cols], p.funding[:, cols],
+    )  # fmt: skip
+    first_at = START + timedelta(hours=ROW_01, minutes=2)
+    later_at = first_at + timedelta(hours=8)
+    with Journal.open(cfg.journal) as journal:
+        for now, row in ((first_at, ROW_01), (later_at, ROW_01 + 8)):  # duas decisões em papel
+            prep = Prepared.build(live_view(biased, row), set(biased.symbols))
+            for name in cfg.strategies:
+                run_strategy(journal, cfg, name, prep, now, "teste")
+
+        def book(mode: str, name: str) -> list:
+            return journal.con.execute(
+                "SELECT d.ts, d.exposure, d.cost, d.positions, o.gross, o.funding, o.cost "
+                "FROM decisions d LEFT JOIN outcomes o USING (strategy, ts) "
+                "WHERE d.strategy = ? AND d.mode = ? ORDER BY d.ts", [name, mode]
+            ).fetchall()  # fmt: skip
+
+        full = Prepared.build(live_view(p, ROW_01), set(p.symbols))
+        for name in cfg.strategies:
+            first = journal.first_decision(name, "paper").ts
+            ref = reference_steps(p, cfg, name)
+            old_replay = book("replay", name)
+            paper = book("paper", name)
+            wrong = [r for r in old_replay if ref[r[0]].exposure != pytest.approx(r[1], abs=1e-12)
+                     or ref[r[0]].gross != pytest.approx(r[4], abs=1e-12)]  # fmt: skip
+            assert wrong, "o painel enviesado tem de dar um replay diferente, senão não prova nada"
+
+            removed, written = rebuild_replay(journal, cfg, name, full, later_at, "teste")
+            assert removed == len(old_replay) and written == removed
+
+            new_replay = book("replay", name)
+            assert [r[0] for r in new_replay] == [r[0] for r in old_replay]
+            for ts, exposure, cost, positions, gross, funding, out_cost in new_replay:
+                st = ref[ts]
+                assert (exposure, cost, positions) == pytest.approx(
+                    (st.exposure, st.cost, st.positions), abs=1e-15
+                )
+                assert (gross, funding, out_cost) == pytest.approx(
+                    (st.gross, st.funding, st.cost), abs=1e-15
+                )
+                np.testing.assert_array_equal(weights(journal, name, ts, p, "base_weight"), st.base)
+            assert book("paper", name) == paper  # o que foi mostrado em papel não muda
+            assert journal.first_decision(name, "paper").ts == first
+            # refazer de novo dá o mesmo: a operação é repetível
+            assert rebuild_replay(journal, cfg, name, full, later_at, "teste") == (written, written)
+            assert book("replay", name) == new_replay
+
+
+def test_rebuild_replay_without_paper_decisions_does_nothing(tmp_path):
+    from neural_finance.live.carteira import rebuild_replay
+
+    p, cfg = make_panel(), make_cfg(tmp_path)
+    prep = Prepared.build(live_view(p, ROW_01), set(p.symbols))
+    with Journal.open(cfg.journal) as journal:
+        assert rebuild_replay(journal, cfg, "fund8", prep, START, "t") == (0, 0)
+        assert journal.con.execute("SELECT count(*) FROM decisions").fetchone() == (0,)

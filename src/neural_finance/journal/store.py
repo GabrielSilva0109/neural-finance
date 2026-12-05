@@ -252,6 +252,9 @@ class Journal:
         params = [strategy, before, *([mode] if mode else [])]
         return self._one(where + " ORDER BY ts DESC LIMIT 1", params)
 
+    def first_decision(self, strategy: str, mode: str) -> Decision | None:
+        return self._one("WHERE strategy = ? AND mode = ? ORDER BY ts LIMIT 1", [strategy, mode])
+
     def _one(self, where: str, params: list) -> Decision | None:
         row = self.con.execute(
             "SELECT strategy, ts, mode, horizon_h, exposure, cost, positions FROM decisions "
@@ -402,6 +405,21 @@ class Journal:
         """Apaga as decisões de `strategy` a partir de `ts` (para refazer)."""
         for table in ("outcomes", "asset_results", "cycle_reports", "positions", "decisions"):
             self.con.execute(f"DELETE FROM {table} WHERE strategy = ? AND ts >= ?", [strategy, ts])
+
+    def delete_replay_before(self, strategy: str, before: datetime) -> int:
+        """Apaga a reconstrução ('replay') de `strategy` anterior a `before`, com posições e
+        resultados, para refazê-la. As decisões em papel e as reconstruções feitas depois de
+        `before` (buracos de coleta) ficam. Devolve quantas decisões apagou."""
+        where = "strategy = ? AND mode = 'replay' AND ts < ?"
+        params = [strategy, before]
+        n = self.con.execute(f"SELECT count(*) FROM decisions WHERE {where}", params).fetchone()[0]
+        for table in ("outcomes", "asset_results", "cycle_reports", "positions"):
+            self.con.execute(
+                f"DELETE FROM {table} WHERE strategy = ? AND ts IN "
+                f"(SELECT ts FROM decisions WHERE {where})", [strategy, *params]
+            )  # fmt: skip
+        self.con.execute(f"DELETE FROM decisions WHERE {where}", params)
+        return int(n)
 
     # memória do aprendizado
 

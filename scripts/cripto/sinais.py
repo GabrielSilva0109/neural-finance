@@ -7,15 +7,18 @@ decisão no diário e mostra as posições e as ordens para você executar na Bi
     uv run python scripts/iniciar.py cripto sinais --loop       # fica rodando a cada 8 h
     uv run python scripts/iniciar.py cripto sinais --simular    # mostra sem gravar no diário
     uv run python scripts/iniciar.py cripto sinais --capital 5000
+    uv run python scripts/iniciar.py cripto sinais --refazer-replay   # reconstrução sem viés
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import shutil
 import time
 import traceback
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 
@@ -153,7 +156,17 @@ def quality_text(q: Quality, f: FetchStats) -> str:
     return ("Dados: " if q.ok else "! Dados: ") + "; ".join(items) + "."
 
 
-def run_once(cfg: SignalsConfig, simulate: bool, redo: bool, capital: float) -> None:
+def backup_journal(path: Path) -> Path:
+    """Cópia do diário antes de uma reconstrução (a original só muda se a cópia der certo)."""
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    dest = path.with_name(f"{path.name}.antes-do-replay-{stamp}")
+    shutil.copy2(path, dest)
+    return dest
+
+
+def run_once(
+    cfg: SignalsConfig, simulate: bool, redo: bool, capital: float, rebuild: bool = False
+) -> None:
     t0 = time.monotonic()
     data = load_crypto_config()
     rest = Rest(data.rest_url)
@@ -167,8 +180,10 @@ def run_once(cfg: SignalsConfig, simulate: bool, redo: bool, capital: float) -> 
     path = resolve(cfg.journal)
     # a simulação usa o que estiver guardado, mas não grava nada (nem no cache)
     cache = PanelCache(resolve(cfg.cache_dir), writable=not simulate) if cfg.cache_dir else None
+    if rebuild and not simulate and path.exists():
+        print(f"Cópia do diário antes de refazer o replay: {backup_journal(path)}")
     with Journal.open(path, scratch=simulate) as journal:
-        done = decide_now(cfg, journal, rest, market, now_ms, git, redo, cache)
+        done = decide_now(cfg, journal, rest, market, now_ms, git, redo, cache, rebuild)
         panel = done.panel
         print(f"Sinais da carteira · {brt(now, '%d/%m/%Y %H:%M')} Brasília "
               f"({now:%H:%M} UTC) · código {git}" + (" · SIMULAÇÃO, nada gravado" if simulate
@@ -177,6 +192,11 @@ def run_once(cfg: SignalsConfig, simulate: bool, redo: bool, capital: float) -> 
               f"negociados + {done.n_extra} em carteira); "
               f"{int(np.isfinite(panel.open[-1]).sum())} com a barra da hora aberta; "
               f"relógio local {skew:+.1f} s; {time.monotonic() - t0:.0f} s.")  # fmt: skip
+        for strategy, (removed, written) in done.rebuilt.items():
+            if written:
+                print(f"Replay refeito · {strategy}: {removed} apagados, {written} recalculados.")
+            else:
+                print(f"Replay · {strategy}: nada a refazer (sem decisão em papel).")
         print(fetch_text(done.fetch))
         print(quality_text(done.quality, done.fetch))
         if abs(skew) > 60:
@@ -202,13 +222,16 @@ def main() -> None:
     parser.add_argument("--loop", action="store_true", help="roda a cada rebalanceamento")
     parser.add_argument("--simular", action="store_true", help="não grava no diário")
     parser.add_argument("--refazer", action="store_true", help="refaz a decisão da hora")
+    parser.add_argument("--refazer-replay", action="store_true",
+                        help="recalcula a reconstrução anterior ao papel com o painel de agora "
+                             "(faz cópia do diário antes)")
     parser.add_argument("--capital", type=float, help="USDT para calcular as quantidades")
     args = parser.parse_args()
     cfg = load_signals_config(args.config)
     capital = args.capital or cfg.capital_usdt
 
     if not args.loop:
-        run_once(cfg, args.simular, args.refazer, capital)
+        run_once(cfg, args.simular, args.refazer, capital, args.refazer_replay)
         return
 
     print("Rodando a cada rebalanceamento. Ctrl+C para parar.")

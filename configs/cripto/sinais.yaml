@@ -23,7 +23,9 @@ capital_usdt: 1000            # só para calcular quantidades; mude com --capita
 net_min_share: 0.25           # ativo em que as estratégias se anulam (líquido < 25% da soma) não é operado
 
 # Coleta ao vivo (API pública, sem chave)
-prefilter_top: 80             # os 80 de maior volume em 24 h, mais o que estiver em carteira
+prefilter_top: 200            # os 200 de maior volume em 24 h, mais o que estiver em carteira.
+                              # Com 80 o replay ficava enviesado (ver ab_universo.py): moeda que
+                              # estava no top 30 no passado e hoje não está no top 80 sumia dele
 panel_days: 110               # 60 dias de histórico mínimo + ~50 dias para reconstruir o estado
 cache_dir: data/cache/binance_1h  # barras e funding já baixados: da API vêm só as horas novas
 run_delay_minutes: 2          # roda 2 min depois da hora cheia, para a Binance fechar a barra

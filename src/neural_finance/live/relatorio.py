@@ -67,6 +67,7 @@ class AssetLine:
     exit_price: float  # de agora (parcial) ou a abertura do rebalanceamento (fechado)
     ret: float  # retorno do ativo, sem o sinal do lado
     funding: float  # funding do ativo no período (quem compra paga se > 0)
+    stopped: bool = False  # saiu no stop antes do fim do período
 
     @property
     def gross(self) -> float:
@@ -82,11 +83,11 @@ class AssetLine:
         return self.gross - self.funding_cost
 
 
-def asset_line(h: Holding, exit_price: float, funding: float) -> AssetLine:
+def asset_line(h: Holding, exit_price: float, funding: float, stopped: bool = False) -> AssetLine:
     ok = math.isfinite(exit_price) and h.ref_price and h.ref_price > 0
     ret = exit_price / h.ref_price - 1 if ok else math.nan
     return AssetLine(h.symbol, 1 if h.weight > 0 else -1, h.weight, h.ref_price, exit_price,
-                     ret, 0.0 if not math.isfinite(funding) else funding)  # fmt: skip
+                     ret, 0.0 if not math.isfinite(funding) else funding, stopped)  # fmt: skip
 
 
 @dataclass
@@ -120,6 +121,10 @@ class CycleReport:
         return self.gross - self.funding - self.cost
 
     @property
+    def stopped(self) -> list[AssetLine]:
+        return [x for x in self.lines if x.stopped]
+
+    @property
     def hits(self) -> int:
         return sum(x.net > 0 for x in self.measured)
 
@@ -128,9 +133,13 @@ class CycleReport:
 
 
 def current_report(
-    run: Run, now: datetime, panel: Panel, prices: dict[str, float], stop: float | None = None
+    run: Run, now: datetime, panel: Panel, prices: dict[str, float], stop: float | None = None,
+    cost_per_side: float = 0.0,
 ) -> CycleReport:
-    """O período em aberto da decisão `run`, medido com o preço de agora."""
+    """O período em aberto da decisão `run`, medido com o preço de agora.
+
+    stop: posição que já passou do stop numa hora fechada sai no fechamento dela (como no
+    resultado final) e paga a saída (`cost_per_side`), que entra no custo do período."""
     d = run.decision
     h = d.horizon_h
     ts64 = np.datetime64(run.ts, "ms")
@@ -151,17 +160,21 @@ def current_report(
             closes = panel.close[:, j][np.isfinite(panel.close[:, j])]
             px = float(closes[-1]) if len(closes) else math.nan
         fund = float(paid[j]) if paid is not None and j is not None else math.nan
+        hit = False
         if stop and in_panel and j is not None and x.ref_price:
             # parado numa hora que já fechou: sai no fechamento dela, como no resultado final
             path = panel.close[row : last + 1, j] / x.ref_price - 1
             with np.errstate(invalid="ignore"):
                 bad = np.flatnonzero(path * (1 if x.weight > 0 else -1) <= -stop)
             if len(bad):
+                hit = True
                 px = float(panel.close[row + bad[0], j])
                 fund = float(panel.funding[row : row + bad[0] + 1, j].sum())
-        lines.append(asset_line(x, px if px is not None else math.nan, fund))
+        lines.append(asset_line(x, px if px is not None else math.nan, fund, hit))
     end = run.ts + timedelta(hours=h)
-    report = CycleReport(run.strategy, run.ts, end, h, d.exposure, d.cost,
+    exit_cost = sum(abs(x.weight) for x in lines if x.stopped and math.isfinite(x.ret))
+    cost = d.cost + exit_cost * cost_per_side
+    report = CycleReport(run.strategy, run.ts, end, h, d.exposure, cost,
                          int((end - now).total_seconds() // 60), lines)  # fmt: skip
     missing = [x.symbol for x in lines if not math.isfinite(x.ret)]
     if missing:
@@ -307,7 +320,8 @@ def build_cycle(
 
     def measure() -> None:
         for r in live:
-            rep = current_report(r, now, panel, prices, cfg.strategies[r.strategy].stop_loss)
+            rep = current_report(r, now, panel, prices, cfg.strategies[r.strategy].stop_loss,
+                                 cfg.cost_per_side)
             cycle.reports.append(rep)
             if write:
                 ok = bool(rep.measured)
@@ -580,7 +594,8 @@ def update_lessons(journal: Journal, scan: Scan, now: datetime) -> dict[str, lis
 
 
 def _contrib(x: AssetLine) -> str:
-    return f"{x.symbol} ({'compra' if x.side > 0 else 'venda'}) {pct(x.net, 3)}"
+    tag = " [stop]" if x.stopped else ""
+    return f"{x.symbol} ({'compra' if x.side > 0 else 'venda'}{tag}) {pct(x.net, 3)}"
 
 
 def render_strategy(r: CycleReport, ref: Reference, capital: float, share: float,
@@ -599,6 +614,10 @@ def render_strategy(r: CycleReport, ref: Reference, capital: float, share: float
         out.append(f"   Acertou {r.hits} de {n} posições · compras {pct(r.side_net(1))} · "
                    f"vendas {pct(r.side_net(-1))} · exposição {r.exposure * 100:.0f}% · "
                    f"{r.entered} entraram e {r.exited} saíram nesta decisão")  # fmt: skip
+        if r.stopped:
+            names = " · ".join(f"{x.symbol} {pct(x.ret * x.side, 1)}" for x in r.stopped)
+            out.append(f"   Paradas no stop ({len(r.stopped)}): {names}; "
+                       "saída no fechamento da hora em que o stop disparou")  # fmt: skip
         ranked = sorted(r.measured, key=lambda x: x.net)
         best = [x for x in ranked[::-1][:3] if x.net > 0]
         worst = [x for x in ranked[:3] if x.net < 0]

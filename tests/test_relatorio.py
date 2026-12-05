@@ -274,3 +274,69 @@ def test_memory_history_replays_the_memory_cycle_by_cycle(tmp_path):
     assert memory_history(a.clear(), o) == []
     assert bar_t(30, 1) < bar_t(30, 50)  # mais grupos, régua mais alta
     assert bar_t(1, 5) == float("inf")
+
+
+def stopped_run(tmp_path):
+    from tests.test_live import ADJUSTED
+
+    p = make_panel()
+    cfg = make_cfg(tmp_path, ADJUSTED, min_liquidity_usd=1.0, max_range_24h=0.12)
+    journal = Journal.open(cfg.journal)
+    simulate(p, cfg, journal)
+    return p, cfg, journal
+
+
+def test_stopped_positions_reach_the_per_asset_memory_with_the_official_numbers(tmp_path):
+    """Com stop ligado, a soma por ativo continua igual ao resultado oficial do período."""
+    p, cfg, journal = stopped_run(tmp_path)
+    stops = {n: s.stop_loss for n, s in cfg.strategies.items()}
+    with journal:
+        n = journal.unrecorded_periods().height
+        done, warnings = backfill(journal, p, stops)
+        assert done == n and warnings == []
+        a, o = journal.asset_results(), journal.outcomes(MEMORY_MODES)
+        stopped_ret = a.filter(pl.col("ret") * pl.col("side") <= -0.02)
+    assert stopped_ret.height > 0  # há perdas truncadas no stop de 2%
+    per_period = a.group_by("strategy", "ts").agg(
+        pl.col("gross").sum().alias("g"), pl.col("funding_cost").sum().alias("f")
+    )
+    both = per_period.join(o, on=["strategy", "ts"])
+    np.testing.assert_allclose(both["g"].to_numpy(), both["gross"].to_numpy(), atol=1e-12)
+    np.testing.assert_allclose(both["f"].to_numpy(), both["funding"].to_numpy(), atol=1e-12)
+
+
+def test_without_the_stop_the_per_asset_sum_would_not_match(tmp_path):
+    """Prova de que o teste acima pega o erro: sem passar o stop, o backfill avisa."""
+    p, cfg, journal = stopped_run(tmp_path)
+    with journal:
+        _, warnings = backfill(journal, p)  # stop esquecido
+    assert warnings and all("difere do oficial" in w for w in warnings)
+
+
+def test_partial_report_with_stops_equals_the_final_result_including_exit_cost(tmp_path):
+    p, cfg, journal = stopped_run(tmp_path)
+    seen = {"periods": 0, "stopped": 0}
+    with journal:
+        for ts_row in range(ROW_START, ROW_START + 8 * 30, 8):
+            ts = START + timedelta(hours=ts_row)
+            end_row = ts_row + 8
+            now = START + timedelta(hours=end_row)
+            runs, _, _ = official_runs(journal, cfg, ts + timedelta(hours=7, minutes=30))
+            run = next(r for r in runs if r.strategy == "fund8" and r.ts == ts)
+            exit_prices = {s: float(p.open[end_row, j]) for j, s in enumerate(p.symbols)}
+            stop = cfg.strategies["fund8"].stop_loss
+            report = current_report(run, now, live_view(p, end_row), exit_prices, stop,
+                                    cfg.cost_per_side)
+            final = journal.outcomes("paper").filter(
+                (pl.col("strategy") == "fund8") & (pl.col("ts") == ts)
+            )
+            if final.height == 0:
+                continue
+            seen["periods"] += 1
+            seen["stopped"] += len(report.stopped)
+            assert report.gross == pytest.approx(final["gross"][0], abs=1e-12)
+            assert report.funding == pytest.approx(final["funding"][0], abs=1e-12)
+            assert report.cost == pytest.approx(final["cost"][0], abs=1e-12)
+            assert report.net == pytest.approx(final["net"][0], abs=1e-12)
+            assert all(x.ret * x.side <= -0.02 for x in report.stopped)
+    assert seen["periods"] > 5 and seen["stopped"] > 0  # o teste só vale se o stop disparou

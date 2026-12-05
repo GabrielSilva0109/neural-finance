@@ -1,69 +1,166 @@
-# neural-finance
+<div align="center">
 
-Rede neural para day trade do mini-índice (WIN) na B3. Decisões e desenho: [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+# 🧠 neural-finance
 
-## Ambiente
+### A neural network that learns the chart patterns of crypto and B3 assets.
 
-Requer Windows, Python 3.11, [uv](https://docs.astral.sh/uv/) e o Rico Trader instalado. Os dados ao vivo vêm do servidor RTD do Rico Trader, que só existe com ele aberto e logado.
+Research-grade pipeline that turns raw market data into honest, cost-aware, walk-forward-validated trading signals — for **Binance perpetual futures** and **B3 (Brazil) futures**.
 
+<br/>
+
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-CUDA%2012.8-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white)
+![LightGBM](https://img.shields.io/badge/LightGBM-baseline-2ECC71?style=for-the-badge)
+![Polars](https://img.shields.io/badge/Polars-DuckDB-CD792C?style=for-the-badge&logo=polars&logoColor=white)
+![uv](https://img.shields.io/badge/uv-managed-DE5FE9?style=for-the-badge)
+![Status](https://img.shields.io/badge/status-paper%20trading-F5A623?style=for-the-badge)
+
+</div>
+
+---
+
+## ✨ What is this?
+
+**neural-finance** is an ongoing effort to build a **neural network that learns recurring patterns in price charts** — first on **crypto assets** (Binance USDT-M perpetuals) and then on **B3 assets** (starting with the WIN mini-index future).
+
+Instead of chasing a magic predictor, the project is built around one idea: **a model is only worth deploying if it survives realistic validation.** Every layer — bars, features, labels, training, backtest, risk — is designed so that a good-looking result can't come from look-ahead bias, leakage, or ignored costs.
+
+> **Status:** research and paper trading. The system *emits signals*; it does **not** place orders. Nothing here is financial advice.
+
+## 🧭 How it works
+
+```mermaid
+flowchart LR
+    A[Live & historical<br/>market data] --> B[Bars<br/>1 min / 1 h]
+    B --> C[Features<br/>no look-ahead]
+    C --> D[Labels<br/>triple barrier]
+    D --> E[Walk-forward<br/>training]
+    E --> F[Backtest<br/>with real costs]
+    F --> G[Risk module<br/>can veto anything]
+    G --> H[Signals<br/>paper trading]
+    H --> I[(Journal &<br/>memory)]
+    I -. lessons .-> E
 ```
-uv sync                 # dados, baseline e testes
-uv sync --extra nn      # + PyTorch com CUDA 12.8 (fase 2)
+
+| Stage | What happens |
+|---|---|
+| **Data** | Crypto: public Binance WebSocket + official history from `data.binance.vision` (no API key needed). B3: live quotes from the Rico Trader RTD server. |
+| **Bars & features** | Time bars, cross-sectional percentile features, funding rate, volatility and context features. Same code for training and live. |
+| **Labels** | **Triple barrier**: profit target, stop and time limit — the first barrier touched is the label. |
+| **Models** | **LightGBM** baseline vs. **PyTorch** networks (MLP and 1D-CNN over a sequence of bars; GRU / small transformer planned). |
+| **Validation** | Walk-forward with purge and embargo, plus an untouched hold-out. Never shuffled data. |
+| **Backtest** | Taker/maker fees, funding every 8 h and slippage — always. |
+| **Risk** | Independent module: per-position stop, 24 h loss guard, liquidation-distance check, kill switch. |
+| **Journal & memory** | Every decision is stored with the model version that made it. A memory layer looks for patterns that repeat and proposes *lessons* — which only count after you approve them. |
+
+## 🛡️ Rules that can't slip
+
+1. **Nothing looks at the future.** Each feature has a test that mutates data after `t` and asserts the value at `t` is unchanged.
+2. **Training and live use the same code** for bars and features.
+3. **The neural network must beat the LightGBM baseline** in the same walk-forward, with costs. If it doesn't, it doesn't ship.
+4. **Temporal validation only**: purge, embargo, and a final hold-out.
+5. **Backtests always include costs.**
+6. **Risk overrules the model** and can refuse any signal.
+7. **Every decision is journaled** — including signals that never became orders.
+
+## 🌍 Two markets, kept separate
+
+| | 🪙 Crypto | 🇧🇷 B3 |
+|---|---|---|
+| Assets | Binance USDT-M perpetuals (BTC, ETH and a configurable universe, including delisted ones) | WIN mini-index future, continuous series with contract roll |
+| Live data | Public WebSocket (trades, book, funding, mark price) | Rico Trader RTD (COM) |
+| History | `data.binance.vision` + live recording | Recorded tick by tick from day one |
+| Horizon | Hours (long/short portfolio rebalanced every 8 h) | Minutes (intraday, flat at close) |
+| Execution | You execute on Binance (demo account supported) | You execute on Rico Trader |
+
+Models, journals and lessons are stored **per market** — what is learned on WIN does not automatically apply to BTC.
+
+## 🖥️ Live window
+
+An always-on-top desktop window (Edge in app mode) designed to sit next to the Binance app:
+
+- **Official decision** per coin, live price, and what is still left to execute on the demo account
+- **Since entry** — how far each recommendation has moved in your favor
+- Per-coin drill-down: why it was chosen, entries, funding, exit rule
+- **Memory tab** — a 3D "brain" where each neuron is an observed group and signals flow along the links, plus the intelligence curve and a short diary of what was learned each cycle
+- **Report tab** — cycle P&L in USDT, what worked and what didn't, per-strategy cards (below / within / above the backtest band)
+
+## 🚀 Getting started
+
+**Requirements:** Windows, Python 3.11, [uv](https://docs.astral.sh/uv/). The B3 side also needs Rico Trader open and logged in.
+
+```bash
+uv sync                 # data, baseline and tests
+uv sync --extra nn      # + PyTorch with CUDA 12.8 (neural networks)
 uv run pytest
 uv run ruff check .
 ```
 
-## Iniciar
+Launch (it asks for the market and the action if you omit them):
 
-O sistema tem dois mercados separados. Escolha um ao iniciar:
-
-```
-uv run python scripts/iniciar.py                 # pergunta o mercado e a ação
+```bash
+uv run python scripts/iniciar.py
 uv run python scripts/iniciar.py cripto gravar
 uv run python scripts/iniciar.py b3 buracos --dia 2026-12-01
 ```
 
-### Cripto (futuros perpétuos da Binance)
+### Crypto actions
 
-Dados públicos: não precisa de conta nem de chave de API.
-
-| Ação | O que faz |
+| Action | What it does |
 |---|---|
-| `historico` | Baixa o histórico oficial de data.binance.vision para `data/raw/binance/um/`. Retoma de onde parou |
-| `gravar` | Grava ao vivo negócios, melhor oferta e mark price/funding. Reconecta sozinho |
-| `buracos` | Trechos sem dados e quedas de conexão de um dia (UTC) |
-| `universo` | Monta o universo de perpétuos (inclusive os retirados) e baixa as barras de 1 h e o funding |
-| `fase1` | Pesquisa de um ativo por vez (rodadas 1 e 2) |
-| `carteira` | Pesquisa da carteira comprada e vendida (rodadas 3 e 4) |
-| `sinais` | **Fase 3.** Sinais da carteira em papel, gravados no diário. Guarda as barras já baixadas em `data/cache/binance_1h` e só busca as horas novas. `--loop` roda a cada 8 h; `--simular` mostra sem gravar (nem no cache); `--capital 5000` muda o capital das quantidades |
-| `acompanhamento` | Resultado dos sinais em papel contra a faixa do backtest, o acerto das posições (em papel e na reconstrução), o giro e a última coleta de dados |
-| `relatorio` | Relatório de fim de ciclo, 30 min antes de cada rebalanceamento: o que cada estratégia decidiu, o resultado parcial (o que deu certo e o que deu errado, em % e em USDT), contra a faixa do backtest. Grava na memória o resultado por moeda dos períodos fechados (em papel e reconstruídos) e procura padrões que se repetem. `--simular` não grava nada. Salva em `data/journal/relatorios/` |
-| `licoes` | Lições candidatas que a memória encontrou. `--aprovar <id>` ou `--recusar <id>`. Só valem depois de aprovadas, e não mudam a decisão da carteira |
-| `janela` | Janela sempre na frente (Edge em modo aplicativo), para usar ao lado do app da Binance: decisão oficial, preço de agora e o que falta executar na conta demo. Atualiza a cada 5 s. Clique numa moeda para ver o porquê da decisão, as entradas, o funding e a regra de saída. A coluna **Desde a entrada** mostra quanto cada recomendação andou a favor desde que chegou a você. A seção **Como está indo** traz o acerto, o giro e a qualidade dos dados. `--iniciar` já abre analisando. O detalhe de uma moeda começa pelo resumo do trade: quando foi decidida, a entrada, a favor ou contra e a saída. A aba **Memória** mostra a memória como um cérebro 3D: cada neurônio é um grupo observado, com sinais correndo pelas ligações. Mostra também a curva da inteligência, com quantos grupos ela já consegue julgar e o quanto o padrão mais forte está perto da régua, e um diário curto do que ela aprendeu em cada relatório. A aba **Relatório** resume o ciclo em uma tela: resultado do ciclo em USDT, uma frase sobre o que pesou, um cartão por estratégia (dentro, abaixo ou acima do esperado; o que deu certo e errado), as moedas que mais ajudaram e atrapalharam, os ciclos já fechados e o que a memória aprendeu |
+| `historico` | Downloads official history to `data/raw/binance/um/` (resumable) |
+| `gravar` | Records trades, best bid/ask and mark price/funding live; reconnects on its own |
+| `buracos` | Reports data gaps and disconnections for a UTC day |
+| `universo` | Builds the perpetual universe (delisted included) and downloads 1 h bars and funding |
+| `fase1` / `carteira` | Research: one asset at a time, then the long/short portfolio |
+| `sinais` | **Phase 3** — paper signals written to the journal (`--loop`, `--simular`, `--capital`) |
+| `acompanhamento` | Paper results vs. the backtest band, hit rate, turnover, last data collection |
+| `relatorio` | End-of-cycle report 30 min before each rebalance; feeds the memory |
+| `licoes` | Candidate lessons the memory found — `--aprovar <id>` / `--recusar <id>` |
+| `janela` | The always-on-top live window |
 
-**Conta demo na janela.** Crie uma chave em demo.binance.com > API Management: "System generated", só com leitura. Copie `.env.example` para `.env` e preencha `BINANCE_DEMO_API_KEY` e `BINANCE_DEMO_API_SECRET`. Sem chave, a janela mostra as ordens supondo carteira vazia.
+**Demo account:** create a read-only key at *demo.binance.com → API Management*, copy `.env.example` to `.env` and fill in `BINANCE_DEMO_API_KEY` / `BINANCE_DEMO_API_SECRET`. Without a key, the window assumes an empty wallet.
 
-Pares, datas e endereços: [configs/cripto/data.yaml](configs/cripto/data.yaml). Estratégias dos sinais: [configs/cripto/sinais.yaml](configs/cripto/sinais.yaml).
+**Scheduling (Windows):** signals run at 22:00, 06:00 and 14:00 (Brasília); reports 30 min earlier.
 
-Os sinais saem às 22h, 06h e 14h (Brasília), 2 min depois da hora cheia. A tarefa também roda às 09h, 12h, 15h e 18h só para atualizar: os dados, uma decisão que tenha faltado e as quantidades no preço da hora. Para rodar sozinho, agende no Windows (sem janela, só com você logado; a saída vai para `data/journal/sinais.log`):
-
-```
-powershell -ExecutionPolicy Bypass -File scripts/cripto/agendar_sinais.ps1            # agenda
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/cripto/agendar_sinais.ps1            # schedule
 powershell -ExecutionPolicy Bypass -File scripts/cripto/agendar_sinais.ps1 -Remover   # remove
 ```
 
-O mesmo script agenda o relatório (`cripto relatorio`) às 21:30, 05:30 e 13:30 em Brasília, 30 min antes de cada rebalanceamento; a saída vai para `data/journal/relatorio.log`. Ele também abre a janela (`cripto janela --iniciar`) 1 min depois de você entrar no Windows. Depois de reiniciar, o Windows reabre a janela antiga sem o programa; a nova fecha a antiga ao abrir.
+### B3 actions
 
-Ou deixe `cripto sinais --loop` aberto num terminal. Se o computador ficar desligado, a próxima execução refaz os rebalanceamentos perdidos (marcados como `replay`, fora do acompanhamento).
-
-### B3 (WIN pelo Rico Trader)
-
-Precisa do Rico Trader aberto e logado.
-
-| Ação | O que faz |
+| Action | What it does |
 |---|---|
-| `testar` | Testa a conexão RTD e mostra o que ela devolve |
-| `gravar` | Grava o contrato atual do WIN em `data/raw/rtd/` |
-| `buracos` | Buracos, erros e quedas de conexão do dia |
+| `testar` | Tests the RTD connection and shows what it returns |
+| `gravar` | Records the current WIN contract to `data/raw/rtd/` |
+| `buracos` | Gaps, errors and disconnections of the day |
 
-Horário do pregão e tempos de gravação: [configs/b3/data.yaml](configs/b3/data.yaml).
+## 🗂️ Project layout
+
+```
+neural-finance/
+├── configs/            # per-market YAML: data, strategies, risk
+├── scripts/            # entry points (iniciar.py, cripto/, b3/)
+├── src/neural_finance/
+│   ├── venues/         # binance/ and b3/ — collection & specs
+│   ├── bars/ features/ labels/
+│   ├── models/         # LightGBM baseline + PyTorch networks
+│   ├── training/       # walk-forward, purge/embargo
+│   ├── backtest/       # cost-aware simulator
+│   ├── risk/ journal/ live/
+├── tests/
+└── docs/ARQUITETURA.md # design decisions (Portuguese)
+```
+
+## 📚 Documentation
+
+Design decisions and the full learning cycle live in [docs/ARQUITETURA.md](docs/ARQUITETURA.md) *(written in Portuguese)*. Pairs, dates and endpoints: [configs/cripto/data.yaml](configs/cripto/data.yaml); strategy settings: [configs/cripto/sinais.yaml](configs/cripto/sinais.yaml).
+
+## ⚠️ Disclaimer
+
+This is a research project. Past or simulated performance does not guarantee future results, and trading leveraged derivatives can lose more than you expect. Use at your own risk — and verify taxation and legality in your jurisdiction.
+
+<div align="center">
+<sub>Built to find out what's real — and to say so when it isn't.</sub>
+</div>

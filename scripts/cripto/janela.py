@@ -814,7 +814,8 @@ def learning_entry(prev: MemorySnapshot | None, cur: MemorySnapshot,
     if crossed:
         names = [group_text(*k) for k in crossed]
         more = f" e mais {len(names) - 3}" if len(names) > 3 else ""
-        items.append({"tipo": "teste", "texto": f"Começou a testar: {', '.join(names[:3])}{more}."})
+        listed = ", ".join(names[:3])
+        items.append({"tipo": "teste", "texto": f"Passou a ser julgado: {listed}{more}."})
     moves = []
     for k, w in now.items():
         old = before.get(k)
@@ -901,6 +902,7 @@ def memory_view(journal: Journal, cfg: SignalsConfig) -> dict[str, Any]:
         nodes.append({"id": f"{w.dimension}:{w.key}", "tipo": w.dimension, "rotulo": label,
                       "estrategia": name(strategy) if strategy else None, "n": w.n,
                       "dias": w.days, "media": finite(w.mean), "t": finite(w.t_stat),
+                      "regua": finite(bar_t(w.n, scan.groups)),
                       "licao": lesson["status"] if lesson else None,
                       "regra": lesson["rule"] if lesson else None})  # fmt: skip
         if strategy:

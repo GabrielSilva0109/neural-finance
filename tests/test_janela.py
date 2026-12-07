@@ -82,7 +82,7 @@ def test_learning_entry_says_what_changed_in_the_memory():
     text = {x["tipo"]: x["texto"] for x in entry["itens"]}
     assert text["ciclos"].startswith("Estudou 2 ciclos (Funding 8h): agora são 22")
     assert "compras do Funding 8h" in text["novo"]
-    assert text["teste"] == "Começou a testar: FIL."
+    assert text["teste"] == "Passou a ser julgado: FIL."
     assert text["forte"].startswith("ENA (ganho) ganhou força: t 1,50 → 2,00")
     first = janela.learning_entry(None, before, [])
     assert first["itens"][0]["texto"].startswith("Estudou 20 ciclos")

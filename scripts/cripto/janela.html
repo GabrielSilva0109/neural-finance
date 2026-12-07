@@ -358,6 +358,37 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
   display: flex; flex-direction: column; transform: translateX(104%); transition: transform 340ms var(--curva-saida);
 }
 .detalhe.aberto { transform: none; }
+/* resumo de uma lição (mapa da memória) */
+#licao-veu { z-index: 55; }
+.licao-modal {
+  position: fixed; z-index: 60; left: 50%; top: 50%; width: min(440px, 92vw); max-height: 86vh; overflow-y: auto;
+  background: var(--superficie); border: 1px solid var(--borda); border-radius: 18px; box-shadow: var(--sombra-flutua);
+  opacity: 0; transform: translate(-50%, -46%) scale(.97);
+  transition: transform 260ms var(--curva-saida), opacity 200ms var(--curva-saida);
+}
+.licao-modal.aberto { opacity: 1; transform: translate(-50%, -50%); }
+.licao-cabeca { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 12px; }
+.licao-cabeca h2 { font-size: 18px; margin: 8px 0 0; }
+.licao-cabeca .icone-botao { margin-left: auto; flex: none; }
+.licao-selo { display: inline-block; font-size: 11.5px; font-weight: 650; padding: 3px 10px; border-radius: 999px; background: var(--superficie-3); color: var(--texto-2); }
+.licao-selo.ok { background: color-mix(in srgb, var(--marca) 22%, transparent); color: var(--marca-forte); }
+.licao-corpo { padding: 0 20px 20px; display: grid; gap: 14px; }
+.licao-frase { margin: 0; font-size: 15px; line-height: 1.5; }
+.licao-faz { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--superficie-2); border: 1px solid var(--borda); font-size: 13.5px; line-height: 1.45; }
+.licao-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.licao-nums > div { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--superficie-2); }
+.licao-nums span { font-size: 11px; color: var(--texto-3); }
+.licao-nums b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.licao-prog { display: grid; gap: 6px; font-size: 12.5px; color: var(--texto-2); line-height: 1.45; }
+.licao-prog .mem-medidor { width: 100%; height: 6px; }
+.licao-aviso { margin: 0; font-size: 12px; color: var(--texto-3); line-height: 1.45; }
+.clicavel { cursor: pointer; }
+.mem-abre { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mem-abre:hover b { color: var(--marca-forte); }
+.mem-hud-bloco.clicavel:hover { border-color: var(--marca); }
+.mem-hud-bloco.clicavel { pointer-events: auto; }
+.clicavel:focus-visible { outline: 2px solid var(--marca); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .licao-modal { transition: none; } }
 .detalhe-cabeca { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--borda); }
 .detalhe-cabeca .avatar { width: 40px; height: 40px; font-size: 13px; }
 .detalhe-cabeca h2 { font-size: 19px; }
@@ -884,6 +915,14 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
   </div>
   <div class="detalhe-corpo" id="detalhe-corpo"></div>
 </aside>
+<div class="veu" id="licao-veu" hidden></div>
+<div class="licao-modal" id="licao" role="dialog" aria-modal="true" aria-labelledby="licao-titulo" hidden>
+  <div class="licao-cabeca">
+    <div style="min-width:0"><span class="licao-selo" id="licao-selo"></span><h2 id="licao-titulo"></h2></div>
+    <button class="icone-botao" id="licao-fechar" type="button" aria-label="Fechar"></button>
+  </div>
+  <div class="licao-corpo" id="licao-corpo"></div>
+</div>
 <div class="dica" id="dica" role="tooltip" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -2461,7 +2500,9 @@ function renderMemoria(d) {
   $('mem-kpis').replaceChildren(
     kpi('Ciclos estudados', d.periodos, d.ultimo ? `${origemCiclos(d)} · o último começou ${fmt.diaHora(d.ultimo)}` : 'a tarefa do relatório grava às 05:30, 13:30 e 21:30'),
     kpi('Grupos que já consegue julgar', d.grupos_testados, `de ${grupos.length} que ela já viu · ${d.minimo}+ ciclos em ${d.dias_min}+ dias`),
-    kpi('Mais perto de virar lição', forte ? `${Math.round(forte.perto * 100)}%` : '—', forte ? `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'}): t ${fmt.fixo(forte.t, 2)} de ${fmt.fixo(forte.regua, 2)} da régua` : 'nenhum grupo testável ainda'),
+    forte && nosForte(d, forte)
+      ? clicavel(kpi('Mais perto de virar lição', `${Math.round(forte.perto * 100)}%`, `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'}): t ${fmt.fixo(forte.t, 2)} de ${fmt.fixo(forte.regua, 2)} da régua · toque para ver o resumo`), (el) => abrirLicao(nosForte(d, forte), el))
+      : kpi('Mais perto de virar lição', forte ? `${Math.round(forte.perto * 100)}%` : '—', forte ? `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'})` : 'nenhum grupo testável ainda'),
     kpi('Lições', d.licoes, d.licoes ? 'esperam a sua decisão: cripto licoes' : `${d.minimo} ciclos em ${d.dias_min}+ dias e passar no teste`));
   memHud(d, forte);
   memInteligencia(d.crescimento);
@@ -2482,9 +2523,11 @@ function memHud(d, forte) {
   $('mem-hud').replaceChildren(
     bloco('', h('span', {}, 'ESTUDOU'), h('b', {}, `${d.periodos} ciclos · julga ${d.grupos_testados} grupos`),
       h('span', {}, ultimo ? `último relatório: ${fmt.diaHora(ultimo.em)}` : 'esperando o 1º relatório')),
-    forte ? bloco('direita', h('span', {}, 'MAIS PERTO DE UMA LIÇÃO'), h('b', {}, `${forte.texto} · ${Math.round(forte.perto * 100)}% da régua`),
-      h('span', {class: 'mem-medidor'}, h('i', {style: `width:${Math.min(100, forte.perto * 100)}%`}))) : null);
+    forte ? clicavel(bloco('direita', h('span', {}, 'MAIS PERTO DE UMA LIÇÃO'), h('b', {}, `${forte.texto} · ${Math.round(forte.perto * 100)}% da régua`),
+      h('span', {class: 'mem-medidor'}, h('i', {style: `width:${Math.min(100, forte.perto * 100)}%`}))),
+      () => abrirLicao(nosForte(d, forte), $('mem-canvas')), false) : null);
 }
+const nosForte = (d, forte) => d.nos.find((x) => x.id === forte?.id);
 
 // a curva: quantos grupos ela já julga e quão perto o mais forte está da régua
 function memInteligencia(c) {
@@ -2626,16 +2669,104 @@ function memLista(d, grupos) {
   const ordem = [...grupos].sort((a, b) => (b.licao ? 1 : 0) - (a.licao ? 1 : 0) || Math.abs(b.t) - Math.abs(a.t) || b.n - a.n);
   const item = (n) => {
     const cheio = n.n >= d.minimo && n.dias >= d.dias_min;
-    return h('li', {class: `mem-item${n.licao ? ' licao' : ''}`},
+    const abre = h('button', {type: 'button', class: 'mem-abre', 'aria-label': `Resumo: ${tituloGrupo(n)}`}, h('b', {}, tituloGrupo(n)), h('small', {}, estadoGrupo(n, d)));
+    abre.addEventListener('click', (ev) => { ev.stopPropagation(); abrirLicao(n, abre); });
+    return clicavel(h('li', {class: `mem-item${n.licao ? ' licao' : ''}`},
       h('span', {class: 'mem-chave', style: `background:${corCss(n)}`}),
-      h('div', {style: 'min-width:0'}, h('b', {}, tituloGrupo(n)), h('small', {}, estadoGrupo(n, d))),
+      h('div', {style: 'min-width:0'}, abre),
       h('div', {class: `mem-barra${cheio ? ' cheia' : ''}`, role: 'img', 'aria-label': `${Math.min(n.n, d.minimo)} de ${d.minimo} ciclos`},
         h('span', {style: `width:${Math.min(100, n.n / d.minimo * 100)}%`})),
-      h('span', {class: `num ${corDe(n.media)}`}, fmt.pct(n.media, 2)));
+      h('span', {class: `num ${corDe(n.media)}`}, fmt.pct(n.media, 2))), () => abrirLicao(n, abre), false);
   };
   const topo = ordem.slice(0, 10), resto = ordem.slice(10);
   $('mem-lista').replaceChildren(h('ul', {class: 'mem-lista'}, ...topo.map(item)),
     resto.length ? h('details', {class: 'mem-mais'}, h('summary', {}, `Ver os outros ${resto.length}`), h('ul', {class: 'mem-lista', style: 'padding:8px 0 0'}, ...resto.map(item))) : h('div', {style: 'height:10px'}));
+}
+
+// ---------- resumo prático de uma lição (ou do grupo que está tentando virar lição) ----------
+const nomeLado = (n) => n.rotulo;  // "compras" ou "vendas"
+function textoLicao(n) {
+  const lucro = n.media > 0, v = fmt.pct(Math.abs(n.media), 2, false);
+  const como = lucro ? 'dando lucro' : 'dando prejuízo';
+  let frase, faz;
+  if (n.tipo === 'moeda') {
+    frase = `${n.rotulo} vem ${como} em todas as estratégias: ${v} por ciclo, em média.`;
+    faz = lucro ? `Se confirmar: ${n.rotulo} é um ponto forte. Não precisa mexer em nada.`
+      : `Se confirmar: desconfie de ${n.rotulo}. Ela costuma custar caro, vale conferir antes de ficar com ela.`;
+  } else if (n.tipo === 'estrategia_lado') {
+    frase = `As ${nomeLado(n)} do ${n.estrategia} vêm ${como}: ${v} por ciclo, em média.`;
+    faz = lucro ? `Se confirmar: esse lado é o que sustenta o ${n.estrategia}. Não precisa mexer em nada.`
+      : `Se confirmar: o lado das ${nomeLado(n)} é o ponto fraco do ${n.estrategia}. Vale revisar a regra dele.`;
+  } else {
+    frase = `O ${n.estrategia} rebalanceado às ${n.rotulo} (Brasília) vem ${como}: ${v} por ciclo, em média.`;
+    faz = lucro ? `Se confirmar: esse horário ajuda. Não precisa mexer em nada.`
+      : `Se confirmar: rebalancear às ${n.rotulo} está saindo pior que nos outros horários. Vale conferir o horário.`;
+  }
+  return {frase, faz};
+}
+function selo(n, d) {
+  if (n.licao === 'ativa') return ['Lição aprendida', true];
+  if (n.licao) return ['Lição aprendida · espera a sua aprovação', true];
+  if (n.n >= d.minimo && n.dias >= d.dias_min) return ['Tentando aprender', false];
+  return ['Ainda juntando casos', false];
+}
+function progressoLicao(n, d) {
+  const pronto = n.n >= d.minimo && n.dias >= d.dias_min;
+  if (!pronto) return {fracao: Math.min(1, n.n / d.minimo), texto: estadoGrupo(n, d) + '.'};
+  const regua = n.regua ?? 0, perto = regua > 0 ? Math.min(1, Math.abs(n.t ?? 0) / regua) : 0;
+  const nums = `t ${fmt.fixo(Math.abs(n.t ?? 0), 2)} de ${fmt.fixo(regua, 2)} da régua`;
+  if (n.licao) return {fracao: 1, texto: n.licao === 'ativa' ? `Passou no teste (${nums}) e a lição está ativa.`
+    : `Passou no teste (${nums}). Falta a sua decisão: cripto licoes --aprovar ou --recusar.`};
+  return {fracao: perto, texto: `${Math.round(perto * 100)}% da régua (${nums}). Ao passar de 100% e se repetir na maioria dos dias, vira lição.`};
+}
+function abrirLicao(n, origem) {
+  const d = mem.dados, m = $('licao'), veu = $('licao-veu');
+  if (!d || !n) return;
+  const [rotuloSelo, ok] = selo(n, d), {frase, faz} = textoLicao(n), prog = progressoLicao(n, d);
+  const s = $('licao-selo');
+  s.textContent = rotuloSelo; s.classList.toggle('ok', ok);
+  $('licao-titulo').textContent = tituloGrupo(n);
+  const num = (rot, val, cls = '') => h('div', {}, h('span', {}, rot), h('b', {class: cls}, val));
+  $('licao-corpo').replaceChildren(
+    h('p', {class: 'licao-frase'}, frase),
+    h('p', {class: 'licao-faz'}, faz),
+    h('div', {class: 'licao-nums'}, num('Média por ciclo', fmt.pct(n.media, 2), corDe(n.media)), num('Ciclos', String(n.n)), num('Dias', String(n.dias))),
+    h('div', {class: 'licao-prog'}, h('span', {class: 'mem-medidor'}, h('i', {style: `width:${prog.fracao * 100}%`})), h('span', {}, prog.texto)),
+    h('p', {class: 'licao-aviso'}, 'Pode ser acaso: por isso o sistema só chama de lição o que passa no teste e se repete. É só um alerta, nada muda sozinho na decisão da carteira.'));
+  st.licaoOrigem = origem ?? null;
+  m.hidden = false; veu.hidden = false;
+  void m.offsetWidth;  // reflow: a transição começa do estado fechado
+  m.classList.add('aberto'); veu.classList.add('aberto');
+  $('licao-fechar').focus({preventScroll: true});
+}
+function fecharLicao() {
+  const m = $('licao'), veu = $('licao-veu');
+  if (m.hidden) return;
+  m.classList.remove('aberto'); veu.classList.remove('aberto');
+  const fim = () => { if (!m.classList.contains('aberto')) { m.hidden = true; veu.hidden = true; } };
+  if (semMovimento()) fim();
+  else m.addEventListener('transitionend', function f(ev) { if (ev.target === m) { m.removeEventListener('transitionend', f); fim(); } });
+  const o = st.licaoOrigem; st.licaoOrigem = null;
+  if (o?.isConnected) o.focus({preventScroll: true});
+}
+$('licao-fechar').replaceChildren(icone('fechar'));
+$('licao-fechar').addEventListener('click', fecharLicao);
+$('licao-veu').addEventListener('click', fecharLicao);
+document.addEventListener('keydown', (ev) => {
+  if ($('licao').hidden) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); fecharLicao(); }
+  else if (ev.key === 'Tab') { ev.preventDefault(); $('licao-fechar').focus(); }  // só há um botão: o foco fica nele
+}, true);
+// torna um elemento clicável (mouse; e teclado, quando `teclado`)
+function clicavel(el, fn, teclado = true) {
+  if (!el) return el;
+  el.classList.add('clicavel');
+  el.addEventListener('click', () => fn(el));
+  if (teclado) {
+    el.setAttribute('role', 'button'); el.tabIndex = 0;
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(el); } });
+  }
+  return el;
 }
 
 // cores do tema, em RGB, para misturar no canvas
@@ -2841,7 +2972,13 @@ function dicaNo(p, ev) {
     cv.style.cursor = p ? 'pointer' : '';
     if (p) dicaNo(p, ev); else escondeDica();
   });
-  const solta = () => { mem.arrasto = null; cv.classList.remove('arrastando'); };
+  const solta = (ev) => {
+    const a = mem.arrasto;
+    mem.arrasto = null; cv.classList.remove('arrastando');
+    if (ev.type !== 'pointerup' || !a || Math.hypot(ev.clientX - a.x, ev.clientY - a.y) >= 5) return;  // arrastar só gira
+    const caixa = cv.getBoundingClientRect(), p = noSob(ev.clientX - caixa.left, ev.clientY - caixa.top);
+    if (p && p.n.tipo !== 'estrategia') { escondeDica(); abrirLicao(p.n, cv); }  // clique num grupo: resumo da lição
+  };
   cv.addEventListener('pointerup', solta); cv.addEventListener('pointercancel', solta);
   cv.addEventListener('pointerleave', () => { if (!mem.arrasto) { mem.sobre = null; escondeDica(); } });
   cv.addEventListener('wheel', (ev) => {

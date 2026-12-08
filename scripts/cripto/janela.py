@@ -608,7 +608,8 @@ def view(snap: Snapshot, cfg: SignalsConfig) -> dict[str, Any]:
         for h in r.holdings:
             if h.weight:
                 per_symbol.setdefault(h.symbol, []).append(
-                    {"nome": name(r.strategy), "peso": share * h.weight}
+                    {"nome": name(r.strategy), "peso": share * h.weight,
+                     "valor": finite(h.value)}  # a medida que a pôs no ranking
                 )
     fastest = min(s.horizon_h for s in cfg.strategies.values())
     start = slot_at(snap.now, fastest, cfg.rebalance_hour)

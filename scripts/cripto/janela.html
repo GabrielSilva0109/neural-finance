@@ -151,6 +151,17 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .aviso strong { display: block; font-weight: 600; }
 .antiga { padding: 24px; }
 .aviso p { margin: 2px 0 0; color: var(--texto-2); font-size: 13px; }
+.falha { min-width: 0; display: grid; gap: 4px; justify-items: start; }
+.falha p { overflow-wrap: anywhere; }
+.falha-meta { font-size: 12.5px !important; color: var(--texto-3) !important; }
+.falha-pilha { margin: 0; max-width: 100%; overflow-x: auto; padding: 8px 10px; border-radius: 8px; background: var(--superficie-3); font-size: 11.5px; color: var(--texto-2); white-space: pre; }
+.falha-log { width: 100%; font-size: 12.5px; color: var(--texto-2); }
+.falha-log summary { cursor: pointer; color: var(--texto-3); }
+.falha-log ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
+.falha-log li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.falha-log li .num { color: var(--texto-3); }
+.falha-log li.ok { color: var(--compra-texto, var(--texto)); }
+.falha > .botao { margin-top: 6px; }
 .aviso code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--superficie-3); }
 
 .card { background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--raio-lg); box-shadow: var(--sombra-1); min-width: 0; }
@@ -953,6 +964,7 @@ const ICONES = {
   relogio: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   carteira: '<svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h11v3"/><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M16 14.5h.01"/></svg>',
   grafico: '<svg viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M6 15l4-4 3 3 5-6"/></svg>',
+  atualizar: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4.5L4 9"/><path d="M4 4v5h5"/><path d="M4 13a8 8 0 0 0 14 4.5L20 15"/><path d="M20 20v-5h-5"/></svg>',
 };
 function icone(nome, cls = 'icone') {
   const s = document.createElement('span');
@@ -1030,13 +1042,76 @@ const st = {
 };
 const agora = () => Date.now() + st.desvio;
 
-async function api(caminho, extra = {}) {
-  const q = new URLSearchParams({t: TOKEN, ...extra});
-  const r = await fetch(`/api/${caminho}?${q}`, {cache: 'no-store'});
-  if (r.status === 403) janelaAntiga();
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.json();
+// Toda falha de comunicação vira uma Falha com a etapa em que quebrou, para a tela dizer o quê.
+class Falha extends Error {
+  constructor(etapa, mensagem, alvo = '') { super(mensagem); this.etapa = etapa; this.alvo = alvo; }
 }
+async function api(caminho, extra = {}) {
+  const q = new URLSearchParams({t: TOKEN, ...extra}), alvo = `/api/${caminho}`;
+  let r;
+  try { r = await fetch(`${alvo}?${q}`, {cache: 'no-store'}); }
+  catch (e) { throw new Falha('conexao', `o navegador não conseguiu falar com ${location.host}${alvo} (${e.message})`, alvo); }
+  if (r.status === 403) janelaAntiga();
+  if (!r.ok) throw new Falha('http', `o programa respondeu HTTP ${r.status} em ${alvo}`, alvo);
+  try { return await r.json(); }
+  catch (e) { throw new Falha('resposta', `a resposta de ${alvo} não é um JSON válido (${e.message})`, alvo); }
+}
+
+// ---------- falhas: o que quebrou, desde quando e o registro das tentativas ----------
+const TEXTOS_FALHA = {
+  conexao: ['Sem contato com o programa',
+    'O programa que roda a carteira não respondeu. Se ele fechou (o computador reiniciou, por exemplo), abra a janela de novo: esta se fecha sozinha. Se só travou, tente reconectar.'],
+  http: ['O programa respondeu com erro',
+    'Ele está de pé, mas falhou ao montar essa resposta. O motivo costuma estar no final de data/journal/janela.log.'],
+  servidor: ['O programa avisou de um problema',
+    'Ele está de pé e respondeu, mas disse que não conseguiu fazer a leitura (a mensagem dele está abaixo).'],
+  resposta: ['Resposta ilegível',
+    'O programa respondeu algo que a janela não entendeu. Reabrir a janela costuma resolver.'],
+  tela: ['A tela não conseguiu montar os dados',
+    'A conexão está boa e os dados chegaram, mas a janela travou ao desenhá-los: é um defeito da janela, não da rede. Reconectar não resolve; é preciso corrigir o código.'],
+};
+const novoDiario = () => ({atual: null, seguidas: 0, desde: 0, ultimaOk: 0, ocupado: false, log: []});
+function anota(diario, linha) {
+  const ult = diario.log.at(-1);
+  if (ult && ult.chave && ult.chave === linha.chave) { ult.n++; ult.em = linha.em; return; }
+  diario.log.push({n: 1, ...linha});
+  if (diario.log.length > 12) diario.log.shift();
+}
+function falhou(diario, onde, e) {
+  const etapa = e instanceof Falha ? e.etapa : 'tela', [titulo, explica] = TEXTOS_FALHA[etapa];
+  const pilha = etapa === 'tela' ? String(e.stack || '').split('\n').slice(1, 4)
+    .map((l) => l.trim().replace(/https?:\/\/[^\s/]+\/\?[^\s:)]*/g, 'janela')).join('\n') : '';
+  console.error(`[janela] falha ao ${onde}:`, e);
+  if (!diario.atual) diario.desde = Date.now();
+  diario.seguidas++;
+  diario.atual = {etapa, titulo, explica, mensagem: e.message || String(e), pilha};
+  anota(diario, {em: Date.now(), tipo: 'falha', texto: `falha ao ${onde}: ${diario.atual.mensagem}`, chave: `${onde}|${diario.atual.mensagem}`});
+}
+function curou(diario) {
+  if (diario.atual) anota(diario, {em: Date.now(), tipo: 'ok', texto: `voltou a atualizar (depois de ${diario.seguidas} ${diario.seguidas === 1 ? 'falha' : 'falhas'} seguidas)`});
+  diario.atual = null; diario.seguidas = 0; diario.ultimaOk = Date.now();
+}
+// a caixa vermelha: o que houve, desde quando, o registro e o botão de reconectar
+function caixaFalha(diario, titulo, {reconectar, auto = '', temAnterior = false}) {
+  const f = diario.atual;
+  const meta = [`Falhando há ${fmt.duracao(Date.now() - diario.desde)}`,
+    `${diario.seguidas} ${diario.seguidas === 1 ? 'tentativa seguida' : 'tentativas seguidas'}`,
+    diario.ultimaOk ? `última leitura boa às ${fmt.hora(diario.ultimaOk)}` : 'nada lido ainda desde que a janela abriu'].join(' · ');
+  const linhas = diario.log.slice().reverse().map((x) => h('li', {class: x.tipo},
+    h('span', {class: 'num'}, fmt.hora(x.em)), h('span', {}, x.texto + (x.n > 1 ? ` (×${x.n})` : ''))));
+  const botao = h('button', {type: 'button', class: 'botao secundario mini'}, icone('atualizar'), diario.ocupado ? 'Reconectando…' : 'Reconectar agora');
+  botao.disabled = diario.ocupado;
+  botao.addEventListener('click', reconectar);
+  return h('div', {class: 'aviso erro'}, icone('alerta'), h('div', {class: 'falha'},
+    h('strong', {}, `${titulo}: ${f.titulo.charAt(0).toLowerCase()}${f.titulo.slice(1)}`),
+    h('p', {}, f.explica),
+    h('p', {}, h('b', {}, 'Mensagem: '), f.mensagem + '.'),
+    f.pilha ? h('pre', {class: 'falha-pilha'}, f.pilha) : null,
+    h('p', {class: 'falha-meta'}, meta + (temAnterior ? '. Os números abaixo são da última leitura boa.' : '.') + (auto ? ` ${auto}` : '')),
+    h('details', {class: 'falha-log'}, h('summary', {}, `Registro das tentativas (${diario.log.length})`), h('ul', {}, ...linhas)),
+    botao));
+}
+const diarioEstado = novoDiario(), diarioRel = novoDiario(), diarioMem = novoDiario();
 async function apiPost(caminho, extra = {}) {
   const q = new URLSearchParams({t: TOKEN, ...extra});
   const r = await fetch(`/api/${caminho}?${q}`, {method: 'POST', cache: 'no-store'});
@@ -1060,23 +1135,30 @@ function janelaAntiga() {
 // ---------- ciclo ----------
 async function ciclo(g) {
   if (!st.rodando || g !== st.geracao) return;
-  try {
-    const d = await api('estado');
-    if (g !== st.geracao) return;
-    if (d.erro) st.erro = d.erro;
-    else {
-      st.erro = null; st.okEm = Date.now(); st.desvio = d.agora - Date.now(); st.dados = d;
+  let d = null;
+  try { d = await api('estado'); }
+  catch (e) { if (g !== st.geracao) return; falhou(diarioEstado, 'atualizar a carteira', e); }
+  if (g !== st.geracao) return;
+  if (d?.erro) falhou(diarioEstado, 'atualizar a carteira', new Falha('servidor', d.erro, '/api/estado'));
+  else if (d) {
+    try {  // chegou: se travar daqui em diante, o defeito é da tela, não da conexão
+      st.desvio = d.agora - Date.now(); st.dados = d;
       render(d);
-    }
-  } catch (e) {
-    if (g !== st.geracao) return;
-    st.erro = `a janela perdeu o contato com o servidor local (${e.message})`;
-    if (e instanceof TypeError) st.erro += '. Se o programa fechou (o computador reiniciou, por exemplo), '
-      + 'abra a janela de novo: esta se fecha sozinha';
+      st.okEm = Date.now(); curou(diarioEstado);
+    } catch (e) { falhou(diarioEstado, 'desenhar a tela', e); }
   }
+  st.erro = diarioEstado.atual ? diarioEstado.atual.titulo : null;
+  diarioEstado.ocupado = false;
   if (antiga) return;
   renderErro(); renderStatus();
   if (st.rodando && g === st.geracao) setTimeout(() => ciclo(g), ATUALIZA_MS);
+}
+// o botão "Reconectar agora": tenta já, sem esperar os 5 s
+function reconectar() {
+  if (diarioEstado.ocupado) return;
+  diarioEstado.ocupado = true;
+  anota(diarioEstado, {em: Date.now(), tipo: 'manual', texto: 'reconexão pedida pelo botão'});
+  renderErro(); iniciar();
 }
 function iniciar() {
   st.rodando = true; st.geracao++;
@@ -1119,11 +1201,14 @@ function renderStatus() {
 }
 
 function renderErro() {
-  const chave = st.erro || '';
+  const f = diarioEstado.atual;
+  const chave = f ? `${f.mensagem}|${diarioEstado.seguidas}|${diarioEstado.ocupado}|${diarioEstado.log.length}` : '';
   if (st.chaves.erro === chave) return;
   st.chaves.erro = chave;
-  $('erro').replaceChildren(...(st.erro ? [h('div', {class: 'aviso erro'}, icone('alerta'),
-    h('div', {}, h('strong', {}, 'Não consegui atualizar'), h('p', {}, `${st.erro}. Tento de novo em 5 segundos; os números abaixo são da última atualização.`)))] : []));
+  const aberto = $('erro').querySelector('details')?.open;  // não fecha o registro que o usuário abriu
+  $('erro').replaceChildren(...(f ? [caixaFalha(diarioEstado, 'Não consegui atualizar',
+    {reconectar, auto: 'Tento de novo sozinha a cada 5 segundos.', temAnterior: !!st.dados})] : []));
+  if (aberto) $('erro').querySelector('details').open = true;
 }
 
 function contaAte(el, alvo, formata) {  // número que conta até o valor, só na primeira vez
@@ -2241,24 +2326,28 @@ function mostraAba(nome) {
 async function carregaRelatorio(forcar = false) {
   if (rel.carregando) return;
   rel.carregando = true; $('rel-atualizar').disabled = true;
-  try {
-    const d = await api('relatorio', forcar ? {f: '1'} : {});
-    if (d.erro) rel.erro = d.erro;
-    else {
-      rel.erro = null; rel.dados = d; rel.okEm = Date.now(); rel.desvio = d.agora - Date.now();
-      renderRelatorio(d);
-    }
-  } catch (e) {
-    rel.erro = `a janela perdeu o contato com o servidor local (${e.message})`;
+  let d = null;
+  try { d = await api('relatorio', forcar ? {f: '1'} : {}); }
+  catch (e) { falhou(diarioRel, 'ler o relatório', e); }
+  if (d?.erro) falhou(diarioRel, 'ler o relatório', new Falha('servidor', d.erro, '/api/relatorio'));
+  else if (d) {
+    try {
+      rel.dados = d; rel.okEm = Date.now(); rel.desvio = d.agora - Date.now();
+      renderRelatorio(d); curou(diarioRel);
+    } catch (e) { falhou(diarioRel, 'desenhar o relatório', e); }
   }
-  rel.carregando = false; $('rel-atualizar').disabled = false;
+  rel.erro = diarioRel.atual ? diarioRel.atual.titulo : null;
+  rel.carregando = false; $('rel-atualizar').disabled = false; diarioRel.ocupado = false;
   if (!rel.dados && rel.erro) $('rel-esqueleto').hidden = true;
   renderRelErro(); relTick();
 }
 
 function renderRelErro() {
-  $('rel-erro').replaceChildren(...(rel.erro ? [h('div', {class: 'aviso erro'}, icone('alerta'),
-    h('div', {}, h('strong', {}, 'Não consegui montar o relatório'), h('p', {}, rel.dados ? `${rel.erro}. Mostro a última leitura.` : `${rel.erro}.`)))] : []));
+  const aberto = $('rel-erro').querySelector('details')?.open;
+  $('rel-erro').replaceChildren(...(diarioRel.atual ? [caixaFalha(diarioRel, 'Não consegui montar o relatório', {
+    reconectar: () => { diarioRel.ocupado = true; anota(diarioRel, {em: Date.now(), tipo: 'manual', texto: 'reconexão pedida pelo botão'}); renderRelErro(); carregaRelatorio(true); },
+    auto: 'Tento de novo sozinha a cada minuto.', temAnterior: !!rel.dados})] : []));
+  if (aberto) $('rel-erro').querySelector('details').open = true;
 }
 
 function relTick() {  // relógio do prazo e "atualizado há"
@@ -2403,13 +2492,20 @@ const mem = {dados: null, timer: null, okEm: 0, pos: new Map(), nasceu: new Map(
   zoom: 1, arrasto: null, sobre: null, raf: 0, ultimo: 0, cores: null, iniciais: new Set(), nuvem: null, disparo: -1e9, ciclos: null};
 
 async function carregaMemoria() {
-  let erro = null;
-  try {
-    const d = await api('memoria');
-    if (d.erro) erro = d.erro; else { mem.okEm = Date.now(); renderMemoria(d); }
-  } catch (e) { erro = `a janela perdeu o contato com o servidor local (${e.message})`; }
-  $('mem-erro').replaceChildren(...(erro ? [h('div', {class: 'aviso erro'}, icone('alerta'),
-    h('div', {}, h('strong', {}, 'Não consegui ler a memória'), h('p', {}, mem.dados ? `${erro}. Mostro a última leitura.` : `${erro}.`)))] : []));
+  let d = null;
+  try { d = await api('memoria'); }
+  catch (e) { falhou(diarioMem, 'ler a memória', e); }
+  if (d?.erro) falhou(diarioMem, 'ler a memória', new Falha('servidor', d.erro, '/api/memoria'));
+  else if (d) {
+    try { renderMemoria(d); mem.okEm = Date.now(); curou(diarioMem); }
+    catch (e) { falhou(diarioMem, 'desenhar a memória', e); }
+  }
+  diarioMem.ocupado = false;
+  const aberto = $('mem-erro').querySelector('details')?.open;
+  $('mem-erro').replaceChildren(...(diarioMem.atual ? [caixaFalha(diarioMem, 'Não consegui ler a memória', {
+    reconectar: () => { diarioMem.ocupado = true; anota(diarioMem, {em: Date.now(), tipo: 'manual', texto: 'reconexão pedida pelo botão'}); carregaMemoria(); },
+    auto: 'Tento de novo sozinha a cada minuto.', temAnterior: !!mem.dados})] : []));
+  if (aberto) $('mem-erro').querySelector('details').open = true;
   $('mem-quando').textContent = mem.okEm ? `Atualizado às ${fmt.hora(mem.okEm)} · cresce a cada ciclo fechado, 3 por dia` : '';
 }
 
@@ -2704,7 +2800,7 @@ function textoLicao(n) {
   }
   return {frase, faz};
 }
-function selo(n, d) {
+function seloLicao(n, d) {
   if (n.licao === 'ativa') return ['Lição aprendida', true];
   if (n.licao) return ['Lição aprendida · espera a sua aprovação', true];
   if (n.n >= d.minimo && n.dias >= d.dias_min) return ['Tentando aprender', false];
@@ -2722,7 +2818,7 @@ function progressoLicao(n, d) {
 function abrirLicao(n, origem) {
   const d = mem.dados, m = $('licao'), veu = $('licao-veu');
   if (!d || !n) return;
-  const [rotuloSelo, ok] = selo(n, d), {frase, faz} = textoLicao(n), prog = progressoLicao(n, d);
+  const [rotuloSelo, ok] = seloLicao(n, d), {frase, faz} = textoLicao(n), prog = progressoLicao(n, d);
   const s = $('licao-selo');
   s.textContent = rotuloSelo; s.classList.toggle('ok', ok);
   $('licao-titulo').textContent = tituloGrupo(n);

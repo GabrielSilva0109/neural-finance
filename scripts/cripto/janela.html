@@ -208,8 +208,24 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
   .lista.com-conta .grupo .c-conta { grid-area: conta; text-align: left; font-size: 11.5px; color: var(--texto-3); }
   .lista.com-conta .grupo .c-conta::before { content: 'na conta '; }
 }
+/* colunas de comparação (Momentum 30d e Funding 24h): só onde há largura; nos cartões entram embaixo */
+.c-mom, .c-fund, .linha-cabeca .col-mom, .linha-cabeca .col-fund { display: none; }
+@container lista (min-width: 1258px) {
+  .lista:not(.com-conta) .linha {
+    --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) minmax(108px, .85fr) minmax(84px, .7fr) minmax(84px, .7fr) 92px minmax(150px, 1.25fr) 18px;
+  }
+  .lista:not(.com-conta) .c-mom, .lista:not(.com-conta) .c-fund,
+  .lista:not(.com-conta) .linha-cabeca .col-mom, .lista:not(.com-conta) .linha-cabeca .col-fund { display: block; }
+}
+@container lista (min-width: 1356px) {
+  .lista.com-conta .linha {
+    --cols: minmax(120px, 1.2fr) 136px minmax(130px, 1fr) minmax(100px, .85fr) minmax(92px, .8fr) minmax(108px, .85fr) minmax(84px, .7fr) minmax(84px, .7fr) 92px 96px minmax(140px, 1.1fr) 18px;
+  }
+  .lista.com-conta .c-mom, .lista.com-conta .c-fund,
+  .lista.com-conta .linha-cabeca .col-mom, .lista.com-conta .linha-cabeca .col-fund { display: block; }
+}
 .linha-cabeca { font-size: 12px; color: var(--texto-3); padding-top: 2px; padding-bottom: 6px; }
-.linha-cabeca .dir, .c-valor, .c-preco, .c-entrada, .c-peso, .c-conta { text-align: right; }
+.linha-cabeca .dir, .c-valor, .c-preco, .c-entrada, .c-mom, .c-fund, .c-peso, .c-conta { text-align: right; }
 .grupo { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .grupo .linha { transition: background var(--dur-rapida); }
 @media (hover: hover) { .grupo .linha:hover { background: var(--superficie-2); } .grupo .linha:hover .c-seta { color: var(--texto); transform: translateX(2px); } }
@@ -272,10 +288,12 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
   .grupo { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
   .grupo .linha, .lista.com-conta .grupo .linha {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "moeda acao" "qtd valor" "preco entrada" "porque peso";
+    grid-template-areas: "moeda acao" "qtd valor" "preco entrada" "mom fund" "porque peso";
     row-gap: 10px; padding: 14px; border: 1px solid var(--borda);
   }
-  .lista.com-conta .grupo .linha { grid-template-areas: "moeda acao" "qtd valor" "preco entrada" "conta peso" "porque porque"; }
+  .lista.com-conta .grupo .linha { grid-template-areas: "moeda acao" "qtd valor" "preco entrada" "mom fund" "conta peso" "porque porque"; }
+  .c-mom, .c-fund { display: block; }
+  .c-mom { grid-area: mom; text-align: left; } .c-fund { grid-area: fund; justify-self: end; }
   .c-moeda { grid-area: moeda; } .c-acao { grid-area: acao; justify-self: end; }
   .c-qtd { grid-area: qtd; } .c-valor { grid-area: valor; justify-self: end; }
   .c-preco { grid-area: preco; text-align: left; } .c-entrada { grid-area: entrada; justify-self: end; }
@@ -783,7 +801,7 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
     <div class="lista" id="lista" hidden>
       <div class="linha linha-cabeca" aria-hidden="true">
         <span>Moeda</span><span>O que fazer</span><span>Quantidade</span><span class="dir">Valor</span>
-        <span class="dir">Preço agora</span><span class="dir">Desde a entrada</span><span class="dir">% do capital</span><span class="dir col-conta">Na conta</span>
+        <span class="dir">Preço agora</span><span class="dir">Desde a entrada</span><span class="dir col-mom" title="Retorno da moeda nos últimos 30 dias: o critério da estratégia Momentum 30d">Momentum 30d</span><span class="dir col-fund" title="Funding somado das últimas 72 h: o critério da estratégia Funding 24h (a Funding 8h usa o mesmo)">Funding 24h</span><span class="dir">% do capital</span><span class="dir col-conta">Na conta</span>
         <span>Estratégias</span><span></span>
       </div>
       <p class="nada" id="nada" hidden><span class="icone" data-icone="ok"></span>Nada a executar: a carteira já está no alvo.</p>
@@ -1331,6 +1349,8 @@ function criaLinha(ativo) {
     valor: h('span', {class: 'num'}), nota: h('small', {class: 'c-nota'}),
     preco: h('span', {class: 'preco num'}), peso: h('span', {class: 'num'}), conta: h('span', {class: 'num'}),
     entrada: h('span', {class: 'entrada num'}), entradaNota: h('small', {class: 'c-nota'}),
+    mom: h('span', {class: 'num'}), momNota: h('small', {class: 'c-nota'}),
+    fund: h('span', {class: 'num'}), fundNota: h('small', {class: 'c-nota'}),
     porque: h('span', {class: 'porque'}),
   };
   r.entradaCel = h('div', {class: 'c c-entrada', 'data-label': 'Desde a entrada'}, r.entrada, r.entradaNota);
@@ -1344,6 +1364,8 @@ function criaLinha(ativo) {
     h('div', {class: 'c c-valor', 'data-label': 'Valor'}, r.valor, r.nota),
     h('div', {class: 'c c-preco', 'data-label': 'Preço agora'}, r.preco),
     r.entradaCel,
+    h('div', {class: 'c c-mom', 'data-label': 'Momentum 30d · retorno'}, r.mom, r.momNota),
+    h('div', {class: 'c c-fund', 'data-label': 'Funding 24h · funding 72 h'}, r.fund, r.fundNota),
     h('div', {class: 'c c-peso', 'data-label': '% do capital'}, r.peso),
     h('div', {class: 'c c-conta col-conta', 'data-label': 'Na conta'}, r.conta),
     h('div', {class: 'c c-porque'}, r.porque),
@@ -1377,6 +1399,8 @@ function preencheLinha(li, l, d) {
   if (antes != null && l.preco != null && l.preco !== antes) pisca(r.preco, l.preco > antes ? 'sobe' : 'desce');
   st.precos.set(l.ativo, l.preco);
   preencheEntrada(r, l);
+  preencheCriterio(r.mom, r.momNota, l, 'Momentum 30d', (v) => fmt.pct(Math.expm1(v), 1), true);
+  preencheCriterio(r.fund, r.fundNota, l, 'Funding 24h', (v) => fmt.pct(v, 3), false);
   r.peso.textContent = l.peso ? fmt.pct(l.peso, 2) : '0%';
   r.conta.textContent = l.na_conta == null ? '—' : l.na_conta ? `${l.na_conta > 0 ? '▲' : '▼'} ${qtd(l.na_conta, l.lote)}` : '0';
   const chave = JSON.stringify(l.porque);
@@ -1388,6 +1412,16 @@ function preencheLinha(li, l, d) {
   const desde = l.entrada?.pct != null ? ` ${fmt.pct(l.entrada.pct, 2)} desde a entrada.` : '';
   r.abrir.setAttribute('aria-label', `${l.moeda}: ${rotulo(l, d)} ${qtd(q, l.lote)}.${desde} Ver detalhes`);
   li.classList.toggle('apagada', !acao);
+}
+
+// o critério de uma estratégia para esta moeda, para comparar rápido (— se ela não a recomenda)
+function preencheCriterio(el, nota, l, estrategia, formata, colore) {
+  const p = (l.porque || []).find((x) => x.nome === estrategia);
+  if (!p || p.valor == null) { el.className = 'num'; el.textContent = '—'; nota.textContent = ''; return; }
+  const v = formata(p.valor);
+  el.className = 'num ' + (colore ? corDe(Math.expm1(p.valor)) : '');
+  el.textContent = v;
+  nota.textContent = p.peso > 0 ? '▲ compra' : '▼ vende';
 }
 
 // ---------- desde a entrada ----------

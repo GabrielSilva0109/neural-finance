@@ -35,6 +35,7 @@ ACTIONS: dict[str, dict[str, str]] = {
         "ab_filtros": "cripto/ab_filtros.py",
         "ab_risco": "cripto/ab_risco.py",
         "ab_universo": "cripto/ab_universo.py",
+        "ab_concentracao": "cripto/ab_concentracao.py",
         "janela": "cripto/janela.py",
     },
 }

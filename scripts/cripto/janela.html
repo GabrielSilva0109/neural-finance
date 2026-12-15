@@ -642,8 +642,9 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .mem-hud-bloco span { font-size: 11px; color: var(--texto-3); letter-spacing: .02em; }
 .mem-hud-bloco b { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .mem-hud-bloco.direita { text-align: right; }
-.mem-medidor { display: block; height: 4px; width: 120px; margin-top: 4px; border-radius: 999px; background: var(--superficie-3); overflow: hidden; justify-self: end; }
+.mem-medidor { position: relative; display: block; height: 4px; width: 120px; margin-top: 4px; border-radius: 999px; background: var(--superficie-3); overflow: hidden; justify-self: end; }
 .mem-medidor > i { display: block; height: 100%; border-radius: inherit; background: var(--marca); }
+.mem-medidor > s { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--texto-2); }  /* até onde o acaso sozinho chega */
 .mem-duas { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
 .mem-grafico { padding: 0 16px 16px; }
 .mem-grafico + .mem-grafico { padding-top: 4px; }
@@ -657,6 +658,9 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
 .mem-grafico .linha.muda { stroke: var(--grafico-mudo); stroke-width: 1.5; }
 .mem-grafico .linha.forca { stroke: var(--marca-forte); }
 .mem-grafico .regua { stroke: var(--texto-3); stroke-width: 1.25; stroke-dasharray: 4 4; }
+.mem-grafico { --acaso: color-mix(in srgb, var(--texto-3) 40%, transparent); }
+.mem-grafico .acaso { fill: color-mix(in srgb, var(--texto-3) 14%, transparent); }
+.mem-grafico .acaso-borda { fill: none; stroke: var(--acaso); stroke-width: 1; }
 .mem-grafico .papel { fill: var(--grafico-faixa); }
 .mem-grafico .mira { stroke: var(--texto-3); stroke-width: 1; }
 .mem-grafico .ponto { fill: var(--serie); stroke: var(--superficie); stroke-width: 2; }
@@ -926,8 +930,10 @@ main { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 16px; }
         <li>Entram os ciclos em <b>papel</b> (decididos na hora) e os <b>reconstruídos</b> (os que ficaram para trás, refeitos depois com o mesmo código e os mesmos dados). O acompanhamento contra o backtest continua só com o papel.</li>
         <li>Cada <b>ponto</b> é um grupo que a memória testa: o lado de uma estratégia (compras ou vendas), um horário de rebalanceamento ou uma moeda. As <b>ligações</b> saem das estratégias; as das moedas engrossam com mais ciclos.</li>
         <li>A <b>cor</b> mostra a força da evidência, não só o sinal: cinza é ruído; verde ou vermelho forte é um grupo que ganha ou perde com consistência.</li>
-        <li>O <b>anel</b> enche até o grupo ter 10 ciclos em 3 dias. Aí ele é testado (teste t com correção para muitas comparações). Se passar, vira <b>lição candidata</b> e o ponto acende.</li>
-        <li>A <b>curva da inteligência</b> refaz a memória ciclo a ciclo: em cada data, quantos grupos ela já conseguia julgar (10+ ciclos em 3+ dias) e quão perto o padrão mais forte estava da régua. Quando ele passa de 100% da régua (e dos outros testes), vira lição. A régua sobe quando há mais grupos, para o acaso não virar lição.</li>
+        <li>O <b>anel</b> enche até o grupo ter 10 ciclos em 3 dias. Aí ele é testado (teste t com a correção de Benjamini-Hochberg para muitas comparações). Se passar, vira <b>lição candidata</b> e o ponto acende.</li>
+        <li>A <b>curva da inteligência</b> refaz a memória ciclo a ciclo: em cada data, quantos grupos ela já conseguia julgar (10+ ciclos em 3+ dias) e quão perto o padrão mais forte estava da régua. Quando ele passa de 100% da régua (e dos outros testes), vira lição. A régua sobe quando há mais grupos, para o acaso não virar lição, e desce quando vários grupos ficam fortes juntos.</li>
+        <li>A <b>zona do acaso</b> (a faixa cinza da curva) é onde o grupo mais forte fica mesmo sem padrão nenhum: com dezenas de grupos, algum sempre parece forte. Abaixo de 100% da régua, ainda cabe no acaso.</li>
+        <li>Uma moeda <b>parada</b> saiu da carteira há 3 dias ou mais: o número dela congelou, a cor apaga e ela não disputa o "mais perto de virar lição" até voltar.</li>
         <li>O <b>diário</b> mostra, para cada relatório, os ciclos que entraram, os grupos novos, os que começaram a ser testados e quem ganhou ou perdeu força.</li>
         <li>Ainda não há rede neural em cripto: as decisões são as regras da carteira. O cérebro é o desenho do que o sistema observou de fato, ciclo a ciclo. Uma lição, mesmo aprovada, é só um alerta: não muda a decisão.</li>
       </ol>
@@ -2626,15 +2632,15 @@ function renderMemoria(d) {
   posicionaMemoria(d);
   const grupos = d.nos.filter((n) => n.tipo !== 'estrategia');
   const kpi = (rotulo, valor, sub) => h('div', {class: 'kpi'}, h('span', {class: 'kpi-rotulo'}, rotulo), h('span', {class: 'kpi-valor num'}, String(valor)), h('span', {class: 'kpi-sub'}, sub));
-  const forte = d.crescimento.serie.at(-1)?.forte;
+  const ult = d.crescimento.serie.at(-1), forte = ult?.forte, acaso = textoAcaso(ult);
   $('mem-kpis').replaceChildren(
     kpi('Ciclos estudados', d.periodos, d.ultimo ? `${origemCiclos(d)} · o último começou ${fmt.diaHora(d.ultimo)}` : 'a tarefa do relatório grava às 05:30, 13:30 e 21:30'),
     kpi('Grupos que já consegue julgar', d.grupos_testados, `de ${grupos.length} que ela já viu · ${d.minimo}+ ciclos em ${d.dias_min}+ dias`),
     forte && nosForte(d, forte)
-      ? clicavel(kpi('Mais perto de virar lição', `${Math.round(forte.perto * 100)}%`, `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'}): t ${fmt.fixo(forte.t, 2)} de ${fmt.fixo(forte.regua, 2)} da régua · toque para ver o resumo`), (el) => abrirLicao(nosForte(d, forte), el))
-      : kpi('Mais perto de virar lição', forte ? `${Math.round(forte.perto * 100)}%` : '—', forte ? `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'})` : 'nenhum grupo testável ainda'),
+      ? clicavel(kpi('Mais perto de virar lição', `${Math.round(forte.perto * 100)}%`, `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'}): t ${fmt.fixo(forte.t, 2)} de ${fmt.fixo(forte.regua, 2)} da régua${acaso ? ` · ${acaso}` : ''} · toque para ver o resumo`), (el) => abrirLicao(nosForte(d, forte), el))
+      : kpi('Mais perto de virar lição', forte ? `${Math.round(forte.perto * 100)}%` : '—', forte ? `${forte.texto} (${forte.sinal > 0 ? 'ganho' : 'perda'})${acaso ? ` · ${acaso}` : ''}` : 'nenhum grupo testável ainda'),
     kpi('Lições', d.licoes, d.licoes ? 'esperam a sua decisão: cripto licoes' : `${d.minimo} ciclos em ${d.dias_min}+ dias e passar no teste`));
-  memHud(d, forte);
+  memHud(d, ult);
   memInteligencia(d.crescimento);
   memDiario(d.crescimento.diario);
   const vazio = $('mem-vazio');
@@ -2647,17 +2653,21 @@ function renderMemoria(d) {
 const origemCiclos = (m) => `${m.papel} em papel, ${m.reconstrucao} ${m.reconstrucao === 1 ? 'reconstruído' : 'reconstruídos'}`;
 const est3 = (d) => d.nos.filter((n) => n.tipo === 'estrategia').length;
 
-function memHud(d, forte) {
+function memHud(d, ult) {
   const bloco = (cls, ...filhos) => h('div', {class: `mem-hud-bloco ${cls}`}, ...filhos);
-  const ultimo = d.crescimento.diario[0];
+  const ultimo = d.crescimento.diario[0], forte = ult?.forte, acaso = textoAcaso(ult);
   $('mem-hud').replaceChildren(
     bloco('', h('span', {}, 'ESTUDOU'), h('b', {}, `${d.periodos} ciclos · julga ${d.grupos_testados} grupos`),
       h('span', {}, ultimo ? `último relatório: ${fmt.diaHora(ultimo.em)}` : 'esperando o 1º relatório')),
     forte ? clicavel(bloco('direita', h('span', {}, 'MAIS PERTO DE UMA LIÇÃO'), h('b', {}, `${forte.texto} · ${Math.round(forte.perto * 100)}% da régua`),
-      h('span', {class: 'mem-medidor'}, h('i', {style: `width:${Math.min(100, forte.perto * 100)}%`}))),
+      h('span', {class: 'mem-medidor'}, h('i', {style: `width:${Math.min(100, forte.perto * 100)}%`}),
+        ult.acaso ? h('s', {style: `left:${Math.min(100, ult.acaso * 100)}%`}) : null),
+      acaso ? h('span', {}, acaso) : null),
       () => abrirLicao(nosForte(d, forte), $('mem-canvas')), false) : null);
 }
 const nosForte = (d, forte) => d.nos.find((x) => x.id === forte?.id);
+// a mediana de onde o acaso sozinho deixa o grupo mais forte, sem padrão nenhum
+const textoAcaso = (x) => x?.acaso ? `o acaso sozinho chega a ~${Math.round(x.acaso * 100)}%` : '';
 
 // a curva: quantos grupos ela já julga e quão perto o mais forte está da régua
 function memInteligencia(c) {
@@ -2673,7 +2683,8 @@ function memInteligencia(c) {
   $('mem-frase').replaceChildren(
     'Hoje ela julga ', h('b', {}, `${ult.testados} grupos`), ` com ${ult.ciclos} ciclos estudados`,
     ganho > 0 ? `, ${ganho} a mais que há uma semana. ` : '. ',
-    ult.forte ? h('span', {}, 'O padrão mais forte, ', h('b', {}, ult.forte.texto), `, está em ${Math.round(ult.forte.perto * 100)}% da régua`, ult.licoes ? '.' : ': nenhuma lição ainda.') : 'Nenhum grupo testável ainda.');
+    ult.forte ? h('span', {}, 'O padrão mais forte, ', h('b', {}, ult.forte.texto), `, está em ${Math.round(ult.forte.perto * 100)}% da régua`, ult.licoes ? '. ' : ': nenhuma lição ainda. ',
+      ult.acaso ? `Sem padrão nenhum, o acaso já deixaria o mais forte em ~${Math.round(ult.acaso * 100)}%; abaixo de 100%, ainda cabe no acaso.` : '') : 'Nenhum grupo testável ainda.');
   const W = Math.max(280, box.clientWidth - 32), H1 = 150, H2 = 110, E = 34, D = 8;
   const t0 = ini.em, t1 = Math.max(ult.em, t0 + 1), X = (t) => E + (t - t0) / (t1 - t0) * (W - E - D);
   const graficos = [];
@@ -2717,10 +2728,17 @@ function memInteligencia(c) {
   }
   // 2) o padrão mais forte contra a régua (100% = vira lição, se passar nos outros testes)
   {
-    const H = H2, base = H - 20, topo = 8, max = Math.max(110, ...v.map((x) => (x.forte?.perto ?? 0) * 100));
+    const H = H2, base = H - 20, topo = 8, max = Math.max(110, ...v.map((x) => Math.max(x.forte?.perto ?? 0, x.acaso ?? 0) * 100));
     const Y = (y) => base - y / max * (base - topo);
-    const svg = sv('svg', {viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': `O padrão mais forte está em ${ult.forte ? Math.round(ult.forte.perto * 100) : 0}% da régua`});
+    const svg = sv('svg', {viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': `O padrão mais forte está em ${ult.forte ? Math.round(ult.forte.perto * 100) : 0}% da régua${ult.acaso ? `; o acaso sozinho chega a ${Math.round(ult.acaso * 100)}%` : ''}`});
     faixaPapel(svg, H);
+    // a zona do acaso: até onde o mais forte chega, na mediana, sem padrão nenhum
+    const comAcaso = v.filter((x) => x.acaso != null);
+    if (comAcaso.length) {
+      const borda = comAcaso.map((x, i) => `${i ? 'L' : 'M'}${X(x.em).toFixed(1)},${Y(x.acaso * 100).toFixed(1)}`).join('');
+      svg.append(sv('path', {class: 'acaso', d: `${borda}L${X(comAcaso.at(-1).em).toFixed(1)},${base}L${X(comAcaso[0].em).toFixed(1)},${base}Z`}));
+      svg.append(sv('path', {class: 'acaso-borda', d: borda}));
+    }
     for (const y of [0, 50]) {
       svg.append(sv('line', {class: 'grade', x1: E, x2: W - D, y1: Y(y), y2: Y(y)}));
       svg.append(sv('text', {class: 'eixo', x: E - 6, y: Y(y) + 3.5, 'text-anchor': 'end'}, `${y}%`));
@@ -2731,7 +2749,7 @@ function memInteligencia(c) {
     const pts = v.map((x) => [X(x.em), Y((x.forte?.perto ?? 0) * 100)]);
     svg.append(sv('path', {class: 'linha forca', d: pts.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join('')}));
     eixoX(svg, H);
-    graficos.push({svg, H, base, topo, Y, k: 'forca', titulo: 'O padrão mais forte, em % da régua', legenda: [['var(--marca-forte)', 'o grupo mais perto da régua em cada relatório'], ['var(--texto-3)', 'régua (tracejada)']]});
+    graficos.push({svg, H, base, topo, Y, k: 'forca', titulo: 'O padrão mais forte, em % da régua', legenda: [['var(--marca-forte)', 'o grupo mais perto da régua em cada relatório (sem as moedas paradas)'], ['var(--acaso)', 'zona do acaso: onde o mais forte fica mesmo sem padrão nenhum'], ['var(--texto-3)', 'régua (tracejada)']]});
   }
   // mira e dica, nos dois gráficos ao mesmo tempo
   const miras = graficos.map((g) => {
@@ -2754,6 +2772,7 @@ function memInteligencia(c) {
       h('div', {}, `${x.ciclos} ciclos estudados (${x.papel} em papel)`),
       h('div', {}, `Julga ${x.testados} de ${x.observados} grupos vistos`),
       x.forte ? h('div', {}, `Mais forte: ${x.forte.texto}, ${Math.round(x.forte.perto * 100)}% da régua (t ${fmt.fixo(x.forte.t, 2)} de ${fmt.fixo(x.forte.regua, 2)})`) : null,
+      x.acaso ? h('div', {}, `O acaso sozinho: ~${Math.round(x.acaso * 100)}%`) : null,
       h('div', {}, x.licoes ? `${x.licoes} ${x.licoes === 1 ? 'lição' : 'lições'}` : 'Nenhuma lição')].filter(Boolean));
   };
   const some = () => { for (const {linha, ponto} of miras) { linha.setAttribute('visibility', 'hidden'); ponto.setAttribute('visibility', 'hidden'); } escondeDica(); };
@@ -2790,13 +2809,15 @@ function estadoGrupo(n, d) {
   if (n.licao) return n.licao === 'ativa' ? 'Lição ativa' : 'Lição candidata: espera a sua decisão (cripto licoes)';
   const fc = d.minimo - n.n, fd = d.dias_min - n.dias;
   const base = `${n.n} ${n.n === 1 ? 'ciclo' : 'ciclos'} em ${n.dias} ${n.dias === 1 ? 'dia' : 'dias'}`;
-  if (fc > 0 || fd > 0) return `${base} · faltam ${[fc > 0 ? `${fc} ${fc === 1 ? 'ciclo' : 'ciclos'}` : null, fd > 0 ? `${fd} ${fd === 1 ? 'dia' : 'dias'}` : null].filter(Boolean).join(' e ')} para o teste`;
-  return `${base} · testado: ainda sem padrão`;
+  const parada = n.parada ? ` · parada desde ${fmt.dia(n.parada)}` : '';
+  if (fc > 0 || fd > 0) return `${base} · faltam ${[fc > 0 ? `${fc} ${fc === 1 ? 'ciclo' : 'ciclos'}` : null, fd > 0 ? `${fd} ${fd === 1 ? 'dia' : 'dias'}` : null].filter(Boolean).join(' e ')} para o teste${parada}`;
+  return `${base} · testado: ainda sem padrão${parada}`;
 }
 function memLista(d, grupos) {
   $('mem-lista-sub').textContent = `${d.minimo} ciclos em ${d.dias_min}+ dias para o teste · média por ciclo, em % do capital da estratégia`;
   if (!grupos.length) { $('mem-lista').replaceChildren(h('p', {class: 'rel-nada', style: 'padding:0 20px 18px'}, 'Nada em observação ainda.')); return; }
-  const ordem = [...grupos].sort((a, b) => (b.licao ? 1 : 0) - (a.licao ? 1 : 0) || Math.abs(b.t) - Math.abs(a.t) || b.n - a.n);
+  const ordem = [...grupos].sort((a, b) => (b.licao ? 1 : 0) - (a.licao ? 1 : 0) || (a.parada ? 1 : 0) - (b.parada ? 1 : 0)
+    || Math.abs(b.t) - Math.abs(a.t) || b.n - a.n);  // as paradas vão para o fim: o número delas congelou
   const item = (n) => {
     const cheio = n.n >= d.minimo && n.dias >= d.dias_min;
     const abre = h('button', {type: 'button', class: 'mem-abre', 'aria-label': `Resumo: ${tituloGrupo(n)}`}, h('b', {}, tituloGrupo(n)), h('small', {}, estadoGrupo(n, d)));
@@ -2837,6 +2858,7 @@ function textoLicao(n) {
 function seloLicao(n, d) {
   if (n.licao === 'ativa') return ['Lição aprendida', true];
   if (n.licao) return ['Lição aprendida · espera a sua aprovação', true];
+  if (n.parada) return ['Parada: saiu da carteira', false];
   if (n.n >= d.minimo && n.dias >= d.dias_min) return ['Tentando aprender', false];
   return ['Ainda juntando casos', false];
 }
@@ -2847,6 +2869,7 @@ function progressoLicao(n, d) {
   const nums = `t ${fmt.fixo(Math.abs(n.t ?? 0), 2)} de ${fmt.fixo(regua, 2)} da régua`;
   if (n.licao) return {fracao: 1, texto: n.licao === 'ativa' ? `Passou no teste (${nums}) e a lição está ativa.`
     : `Passou no teste (${nums}). Falta a sua decisão: cripto licoes --aprovar ou --recusar.`};
+  if (n.parada) return {fracao: perto, texto: `Parada desde ${fmt.dia(n.parada)}: a moeda saiu da carteira, então o número não muda até ela voltar. Parou em ${Math.round(perto * 100)}% da régua (${nums}) e não entra na disputa do "mais perto de virar lição".`};
   return {fracao: perto, texto: `${Math.round(perto * 100)}% da régua (${nums}). Ao passar de 100% e se repetir na maioria dos dias, vira lição.`};
 }
 function abrirLicao(n, origem) {
@@ -2916,7 +2939,7 @@ const mistura = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
 function corNo(n, c) {  // diverge pela força da evidência (t): cinza é ruído, cor forte é consistente
   if (n.tipo === 'estrategia') return c.serie;
   const t = Math.max(-1, Math.min(1, (n.t || 0) / 3)), base = mistura(c.neutro, c.serie, 0.45);  // sem sinal: some no cérebro
-  return mistura(base, t >= 0 ? c.ganha : c.perde, Math.abs(t));
+  return mistura(base, t >= 0 ? c.ganha : c.perde, Math.abs(t) * (n.parada ? 0.3 : 1));  // parada: o número congelou, a cor apaga
 }
 const corCss = (n) => rgba(corNo(n, coresMemoria()), 1);
 const raioNo = (n) => n.tipo === 'estrategia' ? 8 : Math.min(7, 2 + 0.6 * Math.sqrt(n.n || 0));

@@ -88,6 +88,23 @@ def test_learning_entry_says_what_changed_in_the_memory():
     assert first["itens"][0]["texto"].startswith("Estudou 20 ciclos")
 
 
+def test_strongest_skips_a_parked_coin():
+    from datetime import datetime, timedelta
+
+    from neural_finance.live.relatorio import Scan, Snapshot, Watch
+
+    now = datetime(2026, 12, 15, 1)
+    old = now - timedelta(days=janela.PARKED_DAYS + 1)  # saiu da carteira: número congelado
+    idol = Watch("moeda", "IDOLUSDT", 57, 23, -0.0008, -2.9, last=old)
+    fight = Watch("moeda", "FIGHTUSDT", 37, 13, -0.0006, -1.9, last=now)
+    snap = Snapshot(now, 400, 50, 350, Scan([], 2, 57, "-", [idol, fight]))
+    assert janela.parked(idol, now)
+    assert not janela.parked(fight, now)
+    assert [w.key for w in janela.contenders(snap.scan)] == ["FIGHTUSDT"]
+    assert janela.strongest(snap)["id"] == "moeda:FIGHTUSDT"
+    assert janela.latest(snap.scan) == now
+
+
 def test_window_alive_only_for_this_runs_main_process():
     processes = "\n".join([
         line(10, app(8765), rf"--user-data-dir={PROFILE}", "--window-size=1100,760"),

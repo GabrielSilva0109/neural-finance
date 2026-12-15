@@ -35,11 +35,13 @@ BRT = timedelta(hours=-3)
 
 # Regras para uma lição candidata (docs/ARQUITETURA.md, "Memória de lições")
 # Desde 04/12/2026: 10 ciclos em 3+ dias, a pedido (antes: 30 ciclos em 3+ semanas). Com
-# pouca amostra, quem segura o acaso é o teste com a correção de Bonferroni.
+# pouca amostra, quem segura o acaso é a correção para muitas comparações: Benjamini-Hochberg
+# desde 15/12/2026 (antes, Bonferroni). Para o grupo mais forte as duas pedem o mesmo; o BH
+# baixa a régua quando vários grupos ficam fortes juntos.
 MIN_CASES = 10  # períodos observados no grupo
 MIN_DAYS = 3  # dias diferentes com casos
 DAY_AGREEMENT = 2 / 3  # fração dos dias que tem o mesmo sinal da média
-ALPHA = 0.05  # depois da correção de Bonferroni
+ALPHA = 0.05  # taxa de falsas descobertas aceita (Benjamini-Hochberg)
 VALID_DAYS = 30
 
 
@@ -434,6 +436,8 @@ class Watch:
     days: int
     mean: float
     t_stat: float  # 0 quando ainda não dá para medir
+    step: int = 1  # degrau do Benjamini-Hochberg ao alcance: 1 se nenhum outro grupo está forte
+    last: datetime | None = None  # o ciclo mais recente do grupo
 
 
 def observations(assets: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
@@ -470,15 +474,56 @@ def _p_value(v: np.ndarray, sign: float) -> float:
     return float(2 * stats.t.sf(abs(t), len(v) - 1))
 
 
+def _bh_reach(p: np.ndarray, m: int) -> int:
+    """O degrau mais alto do Benjamini-Hochberg que os p-valores `p` sustentam: o maior k com
+    pelo menos k - 1 deles abaixo de k·ALPHA/m. Um grupo de fora dos `p` alcança esse degrau."""
+    if m < 1 or not len(p):
+        return 1
+    k = np.arange(1, m + 1)
+    below = (p[:, None] < k * ALPHA / m).sum(axis=0)
+    return int(k[below >= k - 1].max())
+
+
+def _bh_steps(p: np.ndarray, m: int) -> np.ndarray:
+    """Para cada grupo, o degrau k do Benjamini-Hochberg ao seu alcance, com os outros como estão.
+
+    O grupo i é descoberta se, e só se, p_i < k_i·ALPHA/m: com pelo menos k - 1 outros abaixo de
+    k·ALPHA/m, os k menores ficam todos abaixo, e o BH rejeita os k. Quando ninguém mais está
+    forte, k = 1 e a régua é a de Bonferroni.
+    """
+    if m < 1 or not len(p):
+        return np.ones(len(p), dtype=int)
+    k = np.arange(1, m + 1)
+    below = p[:, None] < k * ALPHA / m
+    others = below.sum(axis=0)[None, :] - below
+    return np.where(others >= k - 1, k, 0).max(axis=1)
+
+
+def _robust_p(v: np.ndarray, day: np.ndarray, days: np.ndarray, p: float,
+              sign: float) -> tuple[float, float]:  # fmt: skip
+    """(p que vale para o grupo, fração dos dias com o sinal da média).
+
+    Vale o pior entre o p de todos os dias e o de tirar cada dia sozinho. Com menos de
+    `MIN_DAYS` dias, ou sem o mesmo sinal na maioria deles, o grupo não pode passar: p = 1.
+    """
+    agree = float(np.mean([np.sign(v[day == d].mean()) == sign for d in days]))
+    if len(days) < MIN_DAYS or agree < DAY_AGREEMENT:
+        return 1.0, agree
+    worst = max((_p_value(v[day != d], sign) for d in days), default=1.0)
+    return max(p, worst), agree
+
+
 def mine_lessons(obs: pl.DataFrame) -> Scan:
     """Procura grupos cujo resultado médio é diferente de zero de forma robusta.
 
     Para virar candidata, a média do grupo tem que: ter `MIN_CASES` períodos em `MIN_DAYS`
-    dias ou mais; passar no teste t com correção de Bonferroni (uma comparação por grupo com
-    amostra suficiente); ter o mesmo sinal na maioria dos dias; e continuar significativa
-    tirando qualquer dia sozinho (um efeito de um dia só não é padrão).
+    dias ou mais; ter o mesmo sinal na maioria dos dias; e passar no teste t com a correção de
+    Benjamini-Hochberg (uma comparação por grupo com amostra suficiente), usando o pior p-valor
+    entre o de todos os dias e o de tirar qualquer dia sozinho (um efeito de um dia só não é
+    padrão). Grupo que falha nos dias entra no BH com p = 1: conta como comparação, mas não
+    ajuda ninguém a descer de régua.
     """
-    candidates, watching, largest, best_key = [], [], 0, "-"
+    tested, watching, largest, best_key = [], [], 0, "-"
     for (dim, key), g in obs.group_by("dimension", "key"):
         n = g.height
         if n > largest:
@@ -488,30 +533,65 @@ def mine_lessons(obs: pl.DataFrame) -> Scan:
         mean = float(v.mean())
         sd = float(v.std(ddof=1)) if n > 1 else 0.0
         t = mean / (sd / math.sqrt(n)) if sd > 0 else 0.0
-        watching.append(Watch(dim, key, n, len(days), mean, t))
+        w = Watch(dim, key, n, len(days), mean, t, last=g["ts"].max())
+        watching.append(w)
         if n < MIN_CASES or sd == 0:
             continue
-        candidates.append((dim, key, n, mean, t, _p_value(v, np.sign(mean)), v, day, days))
-    m = len(candidates)
+        tested.append((w, v, day, days, _p_value(v, np.sign(mean))))
+    m = len(tested)
+    raw = np.array([x[-1] for x in tested], dtype=float)
+    # Tirar um dia e falhar nos dias só aumentam o p. Com o p simples de todos, nenhum degrau
+    # passa de `reach`; quem fica acima de reach·ALPHA/m não passa nem conta para os outros, e o
+    # valor exato dele não muda nada: pula a conta mais cara.
+    limit = _bh_reach(raw, m) * ALPHA / m if m else 0.0
+    robust, agreement = raw.copy(), {}
+    for i, (w, v, day, days, p) in enumerate(tested):
+        if p < limit:
+            robust[i], agreement[i] = _robust_p(v, day, days, p, np.sign(w.mean))
+    steps = _bh_steps(robust, m)
+    outside = _bh_reach(robust, m)
+    for w in watching:
+        w.step = outside
     found = []
-    for dim, key, n, mean, t, p, v, day, days in candidates:
-        if p * m >= ALPHA or len(days) < MIN_DAYS:
-            continue  # tirar um dia só aumenta o p: quem já não passa não passa depois
-        agree = float(np.mean([np.sign(v[day == d].mean()) == np.sign(mean) for d in days]))
-        worst = max((_p_value(v[day != d], np.sign(mean)) for d in days), default=1.0)
-        p_adj = min(1.0, max(p, worst) * m)
-        if p_adj < ALPHA and agree >= DAY_AGREEMENT:
-            found.append(Evidence(dim, key, n, mean, t, p_adj, len(days), agree))
+    for i, (w, _, _, days, _) in enumerate(tested):
+        w.step = int(steps[i])
+        p_adj = min(1.0, robust[i] * m / w.step)
+        if p_adj < ALPHA:
+            found.append(Evidence(w.dimension, w.key, w.n, w.mean, w.t_stat, p_adj, len(days),
+                                  agreement[i]))  # fmt: skip
     found.sort(key=lambda e: e.p_adj)
     watching.sort(key=lambda w: (-w.n, w.dimension, w.key))
     return Scan(found, m, largest, best_key, watching)
 
 
-def bar_t(n: int, groups: int) -> float:
-    """O |t| que um grupo com `n` ciclos precisa passar, com `groups` comparações (Bonferroni)."""
+def bar_t(n: int, groups: int, step: int = 1) -> float:
+    """O |t| que um grupo com `n` ciclos precisa passar, com `groups` comparações, no degrau
+    `step` do Benjamini-Hochberg (p < step·ALPHA/groups; com step = 1 é a régua de Bonferroni)."""
     if n < 2 or groups < 1:
         return math.inf
-    return float(stats.t.isf(ALPHA / (2 * groups), n - 1))
+    return float(stats.t.isf(ALPHA * min(step, groups) / (2 * groups), n - 1))
+
+
+def chance_level(ns: list[int], groups: int, q: float = 0.5) -> float | None:
+    """Até onde o acaso sozinho costuma levar o grupo mais forte, em fração da régua.
+
+    Sem efeito nenhum, o |t| de um grupo com n ciclos segue uma t de Student com n - 1 graus de
+    liberdade, e a régua de cada um é a do degrau 1 (ninguém forte por perto). Devolve o quantil
+    `q` (a mediana, por padrão) do maior |t|/régua entre grupos com `ns` ciclos. Com dezenas de
+    grupos fica perto de 80%: o mais forte parado ali não é padrão, é o tamanho do acaso.
+    """
+    df = np.array([n - 1 for n in ns if n >= 2], dtype=float)
+    if not len(df) or groups < 1:
+        return None
+    bar = stats.t.isf(ALPHA / (2 * groups), df)
+    lo, hi = 0.0, 2.0
+    for _ in range(30):  # P(todos abaixo de x) = produto dos P(|t| < x·régua)
+        x = (lo + hi) / 2
+        if np.prod(1 - 2 * stats.t.sf(x * bar, df)) < q:
+            lo = x
+        else:
+            hi = x
+    return (lo + hi) / 2
 
 
 @dataclass

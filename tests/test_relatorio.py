@@ -127,12 +127,62 @@ def test_lesson_needs_sample_significance_and_several_days():
     assert (w.key, w.n, w.days) == ("s|venda", 6, 2) and w.t_stat < 0
 
 
-def test_bonferroni_counts_every_group_tested():
+def test_correction_counts_every_group_tested():
     noise = [synthetic(30, 0.0, seed=s).with_columns(pl.lit(f"g{s}").alias("key"))
              for s in range(40)]  # fmt: skip
     scan = mine_lessons(pl.concat(noise))
     assert scan.groups == 40
     assert scan.found == []  # 40 grupos de ruído: nenhum passa pela correção
+    assert {w.step for w in scan.watching} == {1}  # ninguém forte: régua de Bonferroni
+
+
+def test_benjamini_hochberg_lowers_the_bar_when_several_are_strong():
+    from neural_finance.live.relatorio import _bh_reach, _bh_steps
+
+    # 20 grupos, α/m = 0,0025: Bonferroni só aceitaria os dois primeiros
+    p = np.array([0.001, 0.002, 0.003, 0.004] + [0.5] * 16)
+    steps = _bh_steps(p, 20)
+    assert list(steps[:4]) == [4, 4, 4, 4]  # os quatro sustentam o degrau 4 juntos
+    assert all(p[:4] < steps[:4] * 0.05 / 20)  # e passam os quatro
+    assert steps[4] == 5  # o ruído chegaria ao degrau 5, mas p = 0,5 não chega perto
+    assert _bh_reach(p, 20) == 5
+    alone = np.array([0.004] + [0.5] * 19)  # sozinho, 0,004 não passa: degrau 1
+    assert _bh_steps(alone, 20)[0] == 1
+    assert _bh_reach(np.array([]), 0) == 1
+
+
+def test_lessons_found_together_that_bonferroni_would_miss():
+    from neural_finance.live.relatorio import ALPHA
+
+    def group(key, effect, seed):
+        return synthetic(20, effect, seed=seed).with_columns(pl.lit(key).alias("key"))
+
+    strong = [group(f"forte{s}", -0.001, s) for s in range(6)]
+    noise = [group(f"ruido{s}", 0.0, 100 + s) for s in range(14)]
+    scan = mine_lessons(pl.concat(strong + noise))
+    assert scan.groups == 20
+    assert {e.key for e in scan.found} == {f"forte{s}" for s in range(6)}  # e nenhum ruído
+    step = {w.key: w.step for w in scan.watching}
+    assert {step[e.key] for e in scan.found} == {6}  # os seis sustentam o degrau 6 juntos
+    # p que valeu = p_adj·degrau/m; Bonferroni pediria p < α/m, isto é, p_adj·degrau < α
+    missed = [e.key for e in scan.found if e.p_adj * step[e.key] >= ALPHA]
+    assert len(missed) == 2  # dois deles o Bonferroni deixaria de fora
+
+
+def test_chance_level_is_where_the_strongest_sits_without_any_effect():
+    from neural_finance.live.relatorio import bar_t, chance_level
+
+    ns = [30, 60, 120] * 15  # 45 grupos
+    level = chance_level(ns, len(ns))
+    rng = np.random.default_rng(0)
+    df = np.array(ns) - 1
+    bars = np.array([bar_t(n, len(ns)) for n in ns])
+    sim = np.abs(rng.standard_t(df, size=(4000, len(ns)))) / bars
+    assert abs(level - np.median(sim.max(axis=1))) < 0.02
+    assert 0.6 < level < 0.85  # dezenas de grupos: o acaso sozinho chega a uns 70%
+    assert chance_level(ns, len(ns), q=0.95) == pytest.approx(1.0, abs=0.05)  # a régua é o 95%
+    assert chance_level([], 3) is None
+    assert chance_level([1], 1) is None
 
 
 def test_lesson_lifecycle_needs_approval_and_expires(tmp_path):
@@ -273,7 +323,10 @@ def test_memory_history_replays_the_memory_cycle_by_cycle(tmp_path):
     assert seen == {(w.key, w.n) for w in final.watching}
     assert memory_history(a.clear(), o) == []
     assert bar_t(30, 1) < bar_t(30, 50)  # mais grupos, régua mais alta
+    assert bar_t(30, 50, 5) < bar_t(30, 50)  # degrau mais alto do BH, régua mais baixa
     assert bar_t(1, 5) == float("inf")
+    last = max(w.last for w in history[-1].scan.watching)
+    assert last == a["ts"].max()  # cada grupo sabe o seu ciclo mais recente
 
 
 def stopped_run(tmp_path):

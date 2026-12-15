@@ -66,10 +66,12 @@ from neural_finance.live.relatorio import (
     MIN_CASES,
     MIN_DAYS,
     Cycle,
+    Scan,
     Watch,
     band,
     bar_t,
     build_cycle,
+    chance_level,
     coin_totals,
     headline,
     memory_history,
@@ -112,6 +114,7 @@ PORT = 8765  # fixa: o Edge guarda tamanho, posição e tema da janela por ender
 MARKET_TTL_S = 600  # regras de ordem e lista de pares: recarrega a cada 10 min
 REPORT_TTL_S = 60  # o relatório baixa o painel de preços: no máximo uma vez por minuto
 HISTORY_CYCLES = 24  # ciclos fechados no gráfico de cada estratégia
+PARKED_DAYS = 3  # grupo sem ciclo novo há 3 dias está parado (a moeda saiu da carteira)
 DECISION_TTL_S = 60  # o diário é relido a cada minuto; preços e conta, a cada atualização
 CLOCK_TTL_S = 600  # a diferença para o relógio da Binance é medida de novo a cada 10 min
 IDLE_EXIT_S = 45  # sem sinal da janela por esse tempo: ela foi fechada (ou travou)
@@ -779,13 +782,32 @@ def ready(w: Watch) -> bool:
     return w.n >= MIN_CASES and w.days >= MIN_DAYS
 
 
+def latest(scan: Scan) -> datetime | None:
+    """O ciclo mais recente que a memória tem, em qualquer grupo."""
+    seen = [w.last for w in scan.watching if w.last is not None]
+    return max(seen) if seen else None
+
+
+def parked(w: Watch, last: datetime | None) -> bool:
+    """Sem ciclo novo há `PARKED_DAYS` dias: a moeda saiu da carteira e o número congelou."""
+    return w.last is not None and last is not None and w.last < last - timedelta(days=PARKED_DAYS)
+
+
+def contenders(scan: Scan) -> list[Watch]:
+    """Os grupos que disputam o "mais perto de virar lição": testáveis e ainda recebendo ciclos."""
+    last = latest(scan)
+    return [w for w in scan.watching if ready(w) and math.isfinite(w.t_stat) and w.t_stat != 0
+            and not parked(w, last)]  # fmt: skip
+
+
 def strongest(snap: MemorySnapshot) -> dict[str, Any] | None:
-    """O grupo testável mais perto da régua: |t| contra o |t| que ele precisaria."""
+    """O grupo testável mais perto da régua: |t| contra o |t| que ele precisaria.
+
+    Grupo parado fica de fora: o número dele não muda até a moeda voltar para a carteira.
+    """
     best = None
-    for w in snap.scan.watching:
-        if not ready(w) or not math.isfinite(w.t_stat) or w.t_stat == 0:
-            continue
-        bar = bar_t(w.n, snap.scan.groups)
+    for w in contenders(snap.scan):
+        bar = bar_t(w.n, snap.scan.groups, w.step)
         k = abs(w.t_stat) / bar
         if best is None or k > best["perto"]:
             best = {"id": f"{w.dimension}:{w.key}", "texto": group_text(w.dimension, w.key),
@@ -831,7 +853,7 @@ def learning_entry(prev: MemorySnapshot | None, cur: MemorySnapshot,
 
     if moves and moves[-1][0] >= 0.05:
         _, k, old, w = moves[-1]
-        bar = bar_t(w.n, cur.scan.groups)
+        bar = bar_t(w.n, cur.scan.groups, w.step)
         move("forte", "ganhou força", k, old, w, f" (a régua é {tnum(bar)})")
     if moves and moves[0][0] <= -0.05:
         _, k, old, w = moves[0]
@@ -870,6 +892,8 @@ def memory_growth(assets: pl.DataFrame, outcomes: pl.DataFrame, cfg: SignalsConf
         series.append({"em": epoch_ms(snap.at + report), "ciclos": snap.periods,
                        "papel": snap.paper, "observados": len(snap.scan.watching),
                        "testados": snap.scan.groups, "licoes": len(snap.scan.found),
+                       "acaso": finite(chance_level([w.n for w in contenders(snap.scan)],
+                                                    snap.scan.groups)),
                        "forte": best and {**best, "t": finite(best["t"]),
                                           "regua": finite(best["regua"]),
                                           "perto": finite(best["perto"])}})  # fmt: skip
@@ -896,14 +920,15 @@ def memory_view(journal: Journal, cfg: SignalsConfig) -> dict[str, Any]:
     lessons = {(r["dimension"], r["key"]): r for r in journal.lessons().iter_rows(named=True)
                if r["status"] in ("candidata", "ativa")}  # fmt: skip
     nodes = [{"id": f"e:{k}", "tipo": "estrategia", "rotulo": name(k)} for k in cfg.strategies]
-    links = []
+    links, last = [], latest(scan)
     for w in scan.watching:
         strategy, label = group_label(w.dimension, w.key)
         lesson = lessons.get((w.dimension, w.key))
         nodes.append({"id": f"{w.dimension}:{w.key}", "tipo": w.dimension, "rotulo": label,
                       "estrategia": name(strategy) if strategy else None, "n": w.n,
                       "dias": w.days, "media": finite(w.mean), "t": finite(w.t_stat),
-                      "regua": finite(bar_t(w.n, scan.groups)),
+                      "regua": finite(bar_t(w.n, scan.groups, w.step)),
+                      "parada": epoch_ms(w.last) if parked(w, last) and w.last else None,
                       "licao": lesson["status"] if lesson else None,
                       "regra": lesson["rule"] if lesson else None})  # fmt: skip
         if strategy:

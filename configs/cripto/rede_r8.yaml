@@ -1,0 +1,51 @@
+# Rodada 8 (15/12/2026): fase 2 reaberta, a pedido. Ajustar a rede pelo que o diagnóstico mostrou.
+# Grade e regras fixadas ANTES de rodar (e commitadas antes); não mudar depois de ver o resultado.
+#
+# Diagnóstico (scripts/cripto/rede_diagnostico.py, data/research/cripto/rede/diagnostico-*.json),
+# com a régua reproduzindo a rodada 5 até a 4ª casa:
+#  - A rede aprende: IC de +0,089 a 8 h (t 19,5) e +0,104 a 24 h, igual ao LightGBM, estável em
+#    todos os anos. Treino saudável (melhor época 5 a 7) e sementes concordantes (0,97): mais
+#    sementes ou outra parada antecipada não resolvem.
+#  - O problema está nas pontas, onde a carteira opera. O spread (5 melhores menos 5 piores, antes
+#    do custo) mediano da rede é igual ao do LightGBM (+22 bps a 8 h), mas o médio é +0,5 bps contra
+#    +9,3: poucos períodos desastrosos apagam o ganho.
+#  - A causa: a rede compra as moedas mais calmas (volatilidade no percentil 0,15; LightGBM 0,24) e
+#    vende as mais agitadas (0,83 contra 0,80). Vender moeda agitada tem perda sem teto (uma das
+#    vendidas subiu 435%), e o alvo da rede é o percentil, que trata um salto de 435% como uma alta
+#    de 2%: ela nunca vê o tamanho da perda.
+#
+# Variantes (cada uma no LightGBM e no MLP, nas 14 features, mesmo walk-forward, custo e critério
+# da rodada 5):
+#   posto       o alvo de hoje (percentil do retorno menos funding). É a régua: tem de repetir a
+#               rodada 5 exatamente (modelo -0,2456 e -0,2302; rede_mlp -0,4466 e -0,9095).
+#   z           alvo com magnitude: z-score do retorno menos funding entre os elegíveis da hora,
+#               cortado em ±5 (só os absurdos). Um salto grande pesa como grande.
+#   neutro      alvo de hoje, e a nota é neutralizada à volatilidade: em cada rebalanceamento, tira a
+#               parte da nota explicada pelo percentil de vol_168h (regressão entre os elegíveis).
+#               Desliga a aposta "compra calma, vende agitada" sem mexer no treino.
+#   z_neutro    as duas juntas.
+#
+# Regras de decisão, definidas antes:
+#  1. "Melhora a rede" = no MLP, contra a rede de hoje (posto): a diferença média do spread por
+#     período (antes do custo, pareada) tem t >= 2,4 a 8 h (3 variantes: Bonferroni a 5% unilateral)
+#     e é positiva a 24 h (menos períodos, só confirma o sinal). O IC não pode cair mais que 0,01.
+#  2. "A rede ganha do LightGBM" = na mesma variante, Sharpe do MLP maior que o do LightGBM nos dois
+#     horizontes, no custo misto (regra 3 da arquitetura).
+#  3. Candidata aos sinais = passa no critério da rodada 4 (abaixo) no custo misto E cumpre a regra 2.
+#     Só então ela teria UMA rodada no período reservado (jun-nov/2026), que nenhum modelo leu
+#     ainda; essa rodada é decisão do usuário, não automática.
+#  4. Se a variante melhora o LightGBM tanto quanto a rede, o ganho é do alvo ou da neutralização,
+#     não da rede: fica registrado assim.
+#  5. Se nada cumprir a regra 1, fica registrado que estas correções não resolvem as pontas.
+#  6. Este período de pesquisa já foi lido pelas rodadas 3 a 7. Por isso a grade é pequena, com
+#     mecanismo escrito antes, e nada aqui vai para os sinais sem o reservado.
+base_config: carteira_r5
+variants: [posto, z, neutro, z_neutro]
+models: [modelo, rede_mlp]
+z_clip: 5.0
+neutral_feature: vol_168h
+regua:
+  modelo: {8: -0.2456, 24: -0.2302}
+  rede_mlp: {8: -0.4466, 24: -0.9095}
+improve_t_8h: 2.4
+max_ic_drop: 0.01

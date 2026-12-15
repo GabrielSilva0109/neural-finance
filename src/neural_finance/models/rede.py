@@ -97,6 +97,7 @@ class Rede:
         if self.p.kind not in KINDS:
             raise ValueError(f"kind deve ser um de {KINDS}")
         self.models: list = []
+        self.trace: list[dict] = []  # por semente: épocas, melhor época e erro de validação
 
     def fit(self, x: np.ndarray, y: np.ndarray, ts: np.ndarray, exit_ts: np.ndarray) -> Rede:
         """`x`: (n, seq_len, canais). `ts` e `exit_ts`: instante da amostra e da saída dela.
@@ -113,14 +114,15 @@ class Rede:
             raise ValueError("amostras insuficientes para treinar e validar")
         xt, yt = torch.from_numpy(x[is_train]), torch.from_numpy(y[is_train].astype(np.float32))
         xv, yv = torch.from_numpy(x[is_val]), torch.from_numpy(y[is_val].astype(np.float32))
-        self.models = []
+        self.models, self.trace = [], []
+        const = float(torch.mean(yv**2))  # erro de quem prevê sempre 0 (o percentil do meio)
         for seed in range(self.p.seeds):
             torch.manual_seed(seed)
             net = _module(self.p, x.shape[-1], x.shape[1])
             opt = torch.optim.AdamW(net.parameters(), self.p.lr, weight_decay=self.p.weight_decay)
             gen = torch.Generator().manual_seed(seed)
-            best, best_state, bad = np.inf, None, 0
-            for _ in range(self.p.max_epochs):
+            best, best_state, bad, best_epoch, epoch = np.inf, None, 0, 0, 0
+            for epoch in range(1, self.p.max_epochs + 1):
                 net.train()
                 order = torch.randperm(len(xt), generator=gen)
                 for i in range(0, len(order), self.p.batch):
@@ -133,7 +135,7 @@ class Rede:
                 with torch.no_grad():
                     val = float(torch.nn.functional.mse_loss(net(xv), yv))
                 if val < best - 1e-6:
-                    best, bad = val, 0
+                    best, bad, best_epoch = val, 0, epoch
                     best_state = {k: v.clone() for k, v in net.state_dict().items()}
                 else:
                     bad += 1
@@ -142,6 +144,8 @@ class Rede:
             net.load_state_dict(best_state)
             net.eval()
             self.models.append(net)
+            self.trace.append({"seed": seed, "epochs": epoch, "best_epoch": best_epoch,
+                               "val": best, "const": const})  # fmt: skip
         return self
 
     def predict(self, x: np.ndarray) -> np.ndarray:

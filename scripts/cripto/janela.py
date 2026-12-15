@@ -807,7 +807,7 @@ def strongest(snap: MemorySnapshot) -> dict[str, Any] | None:
     """
     best = None
     for w in contenders(snap.scan):
-        bar = bar_t(w.n, snap.scan.groups, w.step)
+        bar = bar_t(w.n, w.comparisons, w.step)
         k = abs(w.t_stat) / bar
         if best is None or k > best["perto"]:
             best = {"id": f"{w.dimension}:{w.key}", "texto": group_text(w.dimension, w.key),
@@ -853,7 +853,7 @@ def learning_entry(prev: MemorySnapshot | None, cur: MemorySnapshot,
 
     if moves and moves[-1][0] >= 0.05:
         _, k, old, w = moves[-1]
-        bar = bar_t(w.n, cur.scan.groups, w.step)
+        bar = bar_t(w.n, w.comparisons, w.step)
         move("forte", "ganhou força", k, old, w, f" (a régua é {tnum(bar)})")
     if moves and moves[0][0] <= -0.05:
         _, k, old, w = moves[0]
@@ -892,8 +892,8 @@ def memory_growth(assets: pl.DataFrame, outcomes: pl.DataFrame, cfg: SignalsConf
         series.append({"em": epoch_ms(snap.at + report), "ciclos": snap.periods,
                        "papel": snap.paper, "observados": len(snap.scan.watching),
                        "testados": snap.scan.groups, "licoes": len(snap.scan.found),
-                       "acaso": finite(chance_level([w.n for w in contenders(snap.scan)],
-                                                    snap.scan.groups)),
+                       "acaso": finite(chance_level([(w.n, w.comparisons)
+                                                     for w in contenders(snap.scan)])),
                        "forte": best and {**best, "t": finite(best["t"]),
                                           "regua": finite(best["regua"]),
                                           "perto": finite(best["perto"])}})  # fmt: skip
@@ -927,7 +927,7 @@ def memory_view(journal: Journal, cfg: SignalsConfig) -> dict[str, Any]:
         nodes.append({"id": f"{w.dimension}:{w.key}", "tipo": w.dimension, "rotulo": label,
                       "estrategia": name(strategy) if strategy else None, "n": w.n,
                       "dias": w.days, "media": finite(w.mean), "t": finite(w.t_stat),
-                      "regua": finite(bar_t(w.n, scan.groups, w.step)),
+                      "regua": finite(bar_t(w.n, w.comparisons, w.step)),
                       "parada": epoch_ms(w.last) if parked(w, last) and w.last else None,
                       "licao": lesson["status"] if lesson else None,
                       "regra": lesson["rule"] if lesson else None})  # fmt: skip
@@ -951,7 +951,7 @@ def memory_view(journal: Journal, cfg: SignalsConfig) -> dict[str, Any]:
     last = assets["ts"].max() if assets.height else None
     return {"nos": nodes, "ligacoes": links, **memory_periods(assets),
             "ultimo": epoch_ms(last) if last else None, "minimo": MIN_CASES, "dias_min": MIN_DAYS,
-            "grupos_testados": scan.groups, "licoes": len(lessons),
+            "grupos_testados": scan.groups, "familias": scan.families, "licoes": len(lessons),
             "crescimento": memory_growth(assets, outcomes, cfg)}  # fmt: skip
 
 

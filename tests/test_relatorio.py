@@ -169,20 +169,50 @@ def test_lessons_found_together_that_bonferroni_would_miss():
     assert len(missed) == 2  # dois deles o Bonferroni deixaria de fora
 
 
+def test_coins_do_not_raise_the_bar_of_sides_and_hours():
+    from neural_finance.live.relatorio import ALPHA
+
+    def group(dim, key, effect, seed):
+        return synthetic(20, effect, seed=seed).with_columns(pl.lit(dim).alias("dimension"),
+                                                             pl.lit(key).alias("key"))  # fmt: skip
+
+    parts = [group("estrategia_lado", "s|venda", -0.0007, 1),
+             group("estrategia_lado", "s|compra", 0.0, 50),
+             group("estrategia_hora", "s|01h UTC", 0.0, 51)]  # fmt: skip
+    parts += [group("moeda", f"C{i}USDT", 0.0, 200 + i) for i in range(40)]
+    scan = mine_lessons(pl.concat(parts))
+    assert scan.groups == 43
+    assert scan.families == {"estrutura": 3, "moeda": 40}
+    by_key = {w.key: w for w in scan.watching}
+    assert by_key["s|venda"].comparisons == 3
+    assert by_key["C0USDT"].comparisons == 40
+    (lesson,) = scan.found  # o lado que perde passa; nenhuma moeda de ruído
+    assert lesson.key == "s|venda"
+    w = by_key["s|venda"]
+    p = lesson.p_adj * w.comparisons / w.step  # o p que valeu
+    assert p * 43 >= ALPHA  # com as 40 moedas na conta, ele ficaria de fora
+
+
 def test_chance_level_is_where_the_strongest_sits_without_any_effect():
     from neural_finance.live.relatorio import bar_t, chance_level
 
     ns = [30, 60, 120] * 15  # 45 grupos
-    level = chance_level(ns, len(ns))
+    groups = [(n, len(ns)) for n in ns]
+    level = chance_level(groups)
     rng = np.random.default_rng(0)
     df = np.array(ns) - 1
     bars = np.array([bar_t(n, len(ns)) for n in ns])
     sim = np.abs(rng.standard_t(df, size=(4000, len(ns)))) / bars
     assert abs(level - np.median(sim.max(axis=1))) < 0.02
     assert 0.6 < level < 0.85  # dezenas de grupos: o acaso sozinho chega a uns 70%
-    assert chance_level(ns, len(ns), q=0.95) == pytest.approx(1.0, abs=0.05)  # a régua é o 95%
-    assert chance_level([], 3) is None
-    assert chance_level([1], 1) is None
+    assert chance_level(groups, q=0.95) == pytest.approx(1.0, abs=0.05)  # a régua é o 95%
+    # duas famílias: cada grupo é medido com a régua da sua
+    mixed = [(60, 3)] * 3 + [(60, 40)] * 40
+    bars = np.array([bar_t(n, m) for n, m in mixed])
+    sim = np.abs(rng.standard_t(59, size=(4000, len(mixed)))) / bars
+    assert abs(chance_level(mixed) - np.median(sim.max(axis=1))) < 0.02
+    assert chance_level([]) is None
+    assert chance_level([(1, 1), (30, 0)]) is None
 
 
 def test_lesson_lifecycle_needs_approval_and_expires(tmp_path):

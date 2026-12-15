@@ -95,13 +95,15 @@ def test_strongest_skips_a_parked_coin():
 
     now = datetime(2026, 12, 15, 1)
     old = now - timedelta(days=janela.PARKED_DAYS + 1)  # saiu da carteira: número congelado
-    idol = Watch("moeda", "IDOLUSDT", 57, 23, -0.0008, -2.9, last=old)
-    fight = Watch("moeda", "FIGHTUSDT", 37, 13, -0.0006, -1.9, last=now)
+    idol = Watch("moeda", "IDOLUSDT", 57, 23, -0.0008, -2.9, last=old, comparisons=2)
+    fight = Watch("moeda", "FIGHTUSDT", 37, 13, -0.0006, -1.9, last=now, comparisons=2)
     snap = Snapshot(now, 400, 50, 350, Scan([], 2, 57, "-", [idol, fight]))
     assert janela.parked(idol, now)
     assert not janela.parked(fight, now)
     assert [w.key for w in janela.contenders(snap.scan)] == ["FIGHTUSDT"]
-    assert janela.strongest(snap)["id"] == "moeda:FIGHTUSDT"
+    best = janela.strongest(snap)
+    assert best["id"] == "moeda:FIGHTUSDT"
+    assert 0 < best["perto"] < 1  # a régua da família dele (2 comparações), não infinita
     assert janela.latest(snap.scan) == now
 
 

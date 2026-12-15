@@ -420,10 +420,21 @@ class Evidence:
 @dataclass
 class Scan:
     found: list[Evidence]
-    groups: int  # grupos com amostra suficiente (as comparações da correção)
+    groups: int  # grupos com amostra suficiente, somando as famílias
     largest: int  # maior amostra entre todos os grupos
     best_key: str
     watching: list[Watch] = field(default_factory=list)  # todos os grupos, com o andamento
+    families: dict[str, int] = field(default_factory=dict)  # comparações de cada família
+
+
+# Famílias da correção para muitas comparações (desde 15/12/2026, a pedido). As moedas são
+# dezenas e trocam com a carteira; lados e horários são poucos e fixos. Juntas, as moedas
+# encareciam a régua dos lados e horários. Cada família faz o seu Benjamini-Hochberg.
+FAMILIES = {"estrutura": "lados e horários", "moeda": "moedas"}
+
+
+def family(dimension: str) -> str:
+    return "moeda" if dimension == "moeda" else "estrutura"
 
 
 @dataclass
@@ -438,6 +449,7 @@ class Watch:
     t_stat: float  # 0 quando ainda não dá para medir
     step: int = 1  # degrau do Benjamini-Hochberg ao alcance: 1 se nenhum outro grupo está forte
     last: datetime | None = None  # o ciclo mais recente do grupo
+    comparisons: int = 0  # grupos testados na família dele: a régua divide o ALPHA por eles
 
 
 def observations(assets: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
@@ -513,15 +525,43 @@ def _robust_p(v: np.ndarray, day: np.ndarray, days: np.ndarray, p: float,
     return max(p, worst), agree
 
 
+def _bh_family(tested: list[tuple], members: list[Watch]) -> list[Evidence]:
+    """Benjamini-Hochberg numa família: anota o degrau e o tamanho da família em cada grupo
+    (`members` são todos os grupos dela, testáveis ou não) e devolve as descobertas."""
+    m = len(tested)
+    raw = np.array([x[-1] for x in tested], dtype=float)
+    # Tirar um dia e falhar nos dias só aumentam o p. Com o p simples de todos, nenhum degrau
+    # passa de `reach`; quem fica acima de reach·ALPHA/m não passa nem conta para os outros, e o
+    # valor exato dele não muda nada: pula a conta mais cara.
+    limit = _bh_reach(raw, m) * ALPHA / m if m else 0.0
+    robust, agreement = raw.copy(), {}
+    for i, (w, v, day, days, p) in enumerate(tested):
+        if p < limit:
+            robust[i], agreement[i] = _robust_p(v, day, days, p, np.sign(w.mean))
+    steps = _bh_steps(robust, m)
+    outside = _bh_reach(robust, m)
+    for w in members:
+        w.step, w.comparisons = outside, m
+    found = []
+    for i, (w, _, _, days, _) in enumerate(tested):
+        w.step = int(steps[i])
+        p_adj = min(1.0, robust[i] * m / w.step)
+        if p_adj < ALPHA:
+            found.append(Evidence(w.dimension, w.key, w.n, w.mean, w.t_stat, p_adj, len(days),
+                                  agreement[i]))  # fmt: skip
+    return found
+
+
 def mine_lessons(obs: pl.DataFrame) -> Scan:
     """Procura grupos cujo resultado médio é diferente de zero de forma robusta.
 
     Para virar candidata, a média do grupo tem que: ter `MIN_CASES` períodos em `MIN_DAYS`
     dias ou mais; ter o mesmo sinal na maioria dos dias; e passar no teste t com a correção de
-    Benjamini-Hochberg (uma comparação por grupo com amostra suficiente), usando o pior p-valor
-    entre o de todos os dias e o de tirar qualquer dia sozinho (um efeito de um dia só não é
-    padrão). Grupo que falha nos dias entra no BH com p = 1: conta como comparação, mas não
-    ajuda ninguém a descer de régua.
+    Benjamini-Hochberg (uma comparação por grupo com amostra suficiente, dentro da família dele:
+    moedas de um lado, lados e horários do outro), usando o pior p-valor entre o de todos os
+    dias e o de tirar qualquer dia sozinho (um efeito de um dia só não é padrão). Grupo que
+    falha nos dias entra no BH com p = 1: conta como comparação, mas não ajuda ninguém a descer
+    de régua.
     """
     tested, watching, largest, best_key = [], [], 0, "-"
     for (dim, key), g in obs.group_by("dimension", "key"):
@@ -538,30 +578,14 @@ def mine_lessons(obs: pl.DataFrame) -> Scan:
         if n < MIN_CASES or sd == 0:
             continue
         tested.append((w, v, day, days, _p_value(v, np.sign(mean))))
-    m = len(tested)
-    raw = np.array([x[-1] for x in tested], dtype=float)
-    # Tirar um dia e falhar nos dias só aumentam o p. Com o p simples de todos, nenhum degrau
-    # passa de `reach`; quem fica acima de reach·ALPHA/m não passa nem conta para os outros, e o
-    # valor exato dele não muda nada: pula a conta mais cara.
-    limit = _bh_reach(raw, m) * ALPHA / m if m else 0.0
-    robust, agreement = raw.copy(), {}
-    for i, (w, v, day, days, p) in enumerate(tested):
-        if p < limit:
-            robust[i], agreement[i] = _robust_p(v, day, days, p, np.sign(w.mean))
-    steps = _bh_steps(robust, m)
-    outside = _bh_reach(robust, m)
-    for w in watching:
-        w.step = outside
-    found = []
-    for i, (w, _, _, days, _) in enumerate(tested):
-        w.step = int(steps[i])
-        p_adj = min(1.0, robust[i] * m / w.step)
-        if p_adj < ALPHA:
-            found.append(Evidence(w.dimension, w.key, w.n, w.mean, w.t_stat, p_adj, len(days),
-                                  agreement[i]))  # fmt: skip
+    found, sizes = [], {}
+    for fam in FAMILIES:
+        mine = [x for x in tested if family(x[0].dimension) == fam]
+        sizes[fam] = len(mine)
+        found += _bh_family(mine, [w for w in watching if family(w.dimension) == fam])
     found.sort(key=lambda e: e.p_adj)
     watching.sort(key=lambda w: (-w.n, w.dimension, w.key))
-    return Scan(found, m, largest, best_key, watching)
+    return Scan(found, len(tested), largest, best_key, watching, sizes)
 
 
 def bar_t(n: int, groups: int, step: int = 1) -> float:
@@ -572,18 +596,20 @@ def bar_t(n: int, groups: int, step: int = 1) -> float:
     return float(stats.t.isf(ALPHA * min(step, groups) / (2 * groups), n - 1))
 
 
-def chance_level(ns: list[int], groups: int, q: float = 0.5) -> float | None:
+def chance_level(groups: list[tuple[int, int]], q: float = 0.5) -> float | None:
     """Até onde o acaso sozinho costuma levar o grupo mais forte, em fração da régua.
 
-    Sem efeito nenhum, o |t| de um grupo com n ciclos segue uma t de Student com n - 1 graus de
-    liberdade, e a régua de cada um é a do degrau 1 (ninguém forte por perto). Devolve o quantil
-    `q` (a mediana, por padrão) do maior |t|/régua entre grupos com `ns` ciclos. Com dezenas de
-    grupos fica perto de 80%: o mais forte parado ali não é padrão, é o tamanho do acaso.
+    `groups` traz, para cada grupo, (ciclos, comparações na família dele). Sem efeito nenhum, o
+    |t| de um grupo com n ciclos segue uma t de Student com n - 1 graus de liberdade, e a régua
+    de cada um é a do degrau 1 (ninguém forte por perto). Devolve o quantil `q` (a mediana, por
+    padrão) do maior |t|/régua entre eles. Com dezenas de grupos fica em 65–75%: o mais forte
+    parado ali não é padrão, é o tamanho do acaso.
     """
-    df = np.array([n - 1 for n in ns if n >= 2], dtype=float)
-    if not len(df) or groups < 1:
+    ok = [(n, m) for n, m in groups if n >= 2 and m >= 1]
+    if not ok:
         return None
-    bar = stats.t.isf(ALPHA / (2 * groups), df)
+    df = np.array([n - 1 for n, _ in ok], dtype=float)
+    bar = stats.t.isf(ALPHA / (2 * np.array([m for _, m in ok], dtype=float)), df)
     lo, hi = 0.0, 2.0
     for _ in range(30):  # P(todos abaixo de x) = produto dos P(|t| < x·régua)
         x = (lo + hi) / 2
@@ -731,9 +757,11 @@ def render_lessons(journal: Journal, scan: Scan | None, changes: dict[str, list[
                        f"{scan.largest} período(s) ({scan.best_key}); o mínimo é {MIN_CASES}, "
                        f"em {MIN_DAYS}+ dias.")  # fmt: skip
         else:
+            split = ", ".join(f"{scan.families[k]} {label}" for k, label in FAMILIES.items()
+                              if scan.families.get(k))  # fmt: skip
             out.append(f"   Procurei padrões em {scan.groups} grupos com {MIN_CASES}+ "
-                       f"períodos (maior: {scan.largest}); "
-                       f"candidatas: {len(scan.found)}.")  # fmt: skip
+                       f"períodos ({split}, cada família com a sua régua; maior: "
+                       f"{scan.largest}); candidatas: {len(scan.found)}.")  # fmt: skip
     for kind, label in (("nova", "Nova lição candidata"), ("vencida", "Lição vencida"),
                         ("reaberta", "Lição de volta para revisão")):  # fmt: skip
         out += [f"   {label}: {rule}" for rule in changes.get(kind, [])]
